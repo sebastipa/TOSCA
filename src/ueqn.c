@@ -37,7 +37,6 @@ PetscErrorCode InitializeUEqn(ueqn_ *ueqn)
     VecDuplicate(mesh->Cent, &(ueqn->Ucont_o));   VecSet(ueqn->Ucont_o, 0.0);
     VecDuplicate(mesh->Cent, &(ueqn->Ucat));      VecSet(ueqn->Ucat,    0.0);
     VecDuplicate(mesh->Cent, &(ueqn->dP));        VecSet(ueqn->dP,      0.0);
-    VecDuplicate(mesh->Cent, &(ueqn->gCont));     VecSet(ueqn->gCont,   0.0);
 
     VecDuplicate(mesh->lCent, &(ueqn->lUcont));   VecSet(ueqn->lUcont,  0.0);
     VecDuplicate(mesh->lCent, &(ueqn->lUcat));    VecSet(ueqn->lUcat,   0.0);

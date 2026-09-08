@@ -276,6 +276,8 @@ PetscErrorCode SolveTEqn(teqn_ *teqn)
 
 //***************************************************************************************************************//
 
+#define PHIG(k,j,i) (nMag(gravity) * (nDot(vertical, cent[k][j][i]) - Href))
+
 PetscErrorCode ghGradRhoK(teqn_ *teqn)
 {
     mesh_         *mesh = teqn->access->mesh;
@@ -290,8 +292,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
     Cmpnts        ***icsi, ***ieta, ***izet,
                   ***jcsi, ***jeta, ***jzet,
                   ***kcsi, ***keta, ***kzet,
-                  ***coor, ***db;
-    Vec           Coor;
+                  ***coor, ***db, ***cent;
 
     PetscReal     ***tmprt, ***rhok, ***nvert, ***meshTag;
 
@@ -300,27 +301,22 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
     PetscInt      i, j, k;
     PetscInt      lxs, lxe, lys, lye, lzs, lze;
 
-    const PetscReal  g = -9.81;
-    PetscReal  tRef;
-    
-    // Use tRef from ABLProperties.dat if ABL is active
-    if (teqn->access->flags->isAblActive) 
-    {
-        tRef = teqn->access->abl->tRef;
-    } // Use tRef from control.dat if ABL is not active
-    else
-    {
-        tRef = teqn->access->constants->tRef;
-    }
-
-    PetscReal     dbdc, dbde, dbdz;
+    PetscReal     drdc, drde, drdz;
+    PetscReal     phi1, phi2, diff1, diff2;
 
     lxs = xs; lxe = xe; if (xs==0) lxs = xs+1; if (xe==mx) lxe = xe-1;
     lys = ys; lye = ye; if (ys==0) lys = ys+1; if (ye==my) lye = ye-1;
     lzs = zs; lze = ze; if (zs==0) lzs = zs+1; if (ze==mz) lze = ze-1;
 
-    DMGetCoordinatesLocal(da, &Coor);
-    DMDAVecGetArray(fda, Coor, &coor);
+    Cmpnts        gravity  = nSet(teqn->access->constants->gravity);
+    Cmpnts        vertical = nUnit(nScale(-1.0, gravity));
+    PetscReal     Href     = teqn->access->constants->Href;
+
+    PetscReal     tRef;
+    if (teqn->access->flags->isAblActive) 
+        tRef = teqn->access->abl->tRef;
+    else
+        tRef = teqn->access->constants->tRef;
 
     DMDAVecGetArray(fda, mesh->lICsi, &icsi);
     DMDAVecGetArray(fda, mesh->lIEta, &ieta);
@@ -331,16 +327,16 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
     DMDAVecGetArray(fda, mesh->lKCsi, &kcsi);
     DMDAVecGetArray(fda, mesh->lKEta, &keta);
     DMDAVecGetArray(fda, mesh->lKZet, &kzet);
-    DMDAVecGetArray(da,  mesh->lNvert,   &nvert);
-    DMDAVecGetArray(da,  mesh->lmeshTag, &meshTag);
+    DMDAVecGetArray(da,  mesh->lNvert,&nvert);
+    DMDAVecGetArray(da,  mesh->lmeshTag,&meshTag);
     DMDAVecGetArray(da,  mesh->lIAj,  &iaj);
     DMDAVecGetArray(da,  mesh->lJAj,  &jaj);
     DMDAVecGetArray(da,  mesh->lKAj,  &kaj);
+    DMDAVecGetArray(fda, mesh->lCent, &cent);
 
     DMDAVecGetArray(da,  teqn->lTmprt, &tmprt);
-    DMDAVecGetArray(fda, teqn->ghGradRhok,  &db);
+    DMDAVecGetArray(fda, teqn->ghGradRhok,&db);
 
-    VecSet(teqn->lRhoK, 0.0);
     DMDAVecGetArray(da, teqn->lRhoK,  &rhok);
 
     // create the field ghrhok = (rhok/rho)
@@ -380,261 +376,243 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                 PetscReal g32_k = (keta[k][j][i].x * kzet[k][j][i].x + keta[k][j][i].y * kzet[k][j][i].y + keta[k][j][i].z * kzet[k][j][i].z);
                 PetscReal g33_k = (kzet[k][j][i].x * kzet[k][j][i].x + kzet[k][j][i].y * kzet[k][j][i].y + kzet[k][j][i].z * kzet[k][j][i].z);
 
-                // pressure gradient in the i-direction: needs j,k interior, i itself spans 0..mx-2 (boundary faces included)
                 if(j > 0 && k > 0)
                 {
-                    if( i==mx-2 && mesh->ii_periodic)
-                    {
-                        dbdc = rhok[k][j][mx+1] - rhok[k][j][i];
-                    }
-                    else
-                    {
-                        dbdc = rhok[k][j][i+1] - rhok[k][j][i];
-                    }
+                    // density gradient in the i-direction
+                    drdc = (rhok[k][j][i+1] - rhok[k][j][i]) * 0.5 * (PHIG(k,j,i+1) + PHIG(k,j,i));   
 
                     if
                     (
                         // j-right boundary -> use upwind only at the corner faces
-                        (
-                            j==my-2 &&
-                            (
-                                i==mx-2
-                            )
-                        ) || isOversetIFace(k, j+1, i, i+1, meshTag)
+                        (j==my-2 && i==mx-2) || isOversetIFace(k, j+1, i, i+1, meshTag)
                     )
                     {
-                        dbde = (rhok[k][j  ][i  ] - rhok[k][j-1][i  ] + rhok[k][j  ][i+1] - rhok[k][j-1][i+1]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
+                        phi2  = 0.5 * (PHIG(k,j,i+1) + PHIG(k,j-1,i+1));
+                        diff1 = (rhok[k][j  ][i  ] - rhok[k][j-1][i  ]) * phi1;
+                        diff2 = (rhok[k][j  ][i+1] - rhok[k][j-1][i+1]) * phi2;
+                        drde  = (diff1 + diff2) * 0.5;
                     }
                     else if
                     (
                         // j-left boundary -> use upwind  only at the corner faces
-                        (
-                            j == 1 &&
-                            (
-                                i == mx - 2
-                            )
-                         ) || isOversetIFace(k, j-1, i, i+1, meshTag)
+                        (j == 1 && i == mx-2) || isOversetIFace(k, j-1, i, i+1, meshTag)
                     )
                     {
-                        dbde = (rhok[k][j+1][i  ] - rhok[k][j  ][i  ] + rhok[k][j+1][i+1] - rhok[k][j  ][i+1]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
+                        phi2  = 0.5 * (PHIG(k,j,i+1) + PHIG(k,j+1,i+1));
+                        diff1 = (rhok[k][j+1][i  ] - rhok[k][j  ][i  ]) * phi1;
+                        diff2 = (rhok[k][j+1][i+1] - rhok[k][j  ][i+1]) * phi2;
+                        drde  = (diff1 + diff2) * 0.5;
+                        //drde = (rhok[k][j+1][i  ] - rhok[k][j  ][i  ] + rhok[k][j+1][i+1] - rhok[k][j  ][i+1]) * 0.5;
                     }
                     else
                     {
-                        dbde = (rhok[k][j+1][i] - rhok[k][j-1][i] + rhok[k][j+1][i+1] - rhok[k][j-1][i+1]) * 0.25;
+                        phi1  = 0.5 * (PHIG(k,j+1,i)   + PHIG(k,j-1,i));
+                        phi2  = 0.5 * (PHIG(k,j+1,i+1) + PHIG(k,j-1,i+1));
+                        diff1 = (rhok[k][j+1][i  ] - rhok[k][j-1][i  ]) * phi1;
+                        diff2 = (rhok[k][j+1][i+1] - rhok[k][j-1][i+1]) * phi2;
+                        drde  = (diff1 + diff2) * 0.25;
+                        //drde = (rhok[k][j+1][i] - rhok[k][j-1][i] + rhok[k][j+1][i+1] - rhok[k][j-1][i+1]) * 0.25;
                     }
 
                     if
                     (
                         // k-right boundary -> use upwind  only at the corner faces
-                        (
-                            k == mz - 2 &&
-                            (
-                                i==mx-2
-                            )
-                        ) || isOversetIFace(k+1, j, i, i+1, meshTag)
+                        (k == mz-2 && i==mx-2) || isOversetIFace(k+1, j, i, i+1, meshTag)
                     )
                     {
-                        dbdz = (rhok[k][j][i  ] - rhok[k-1][j][i  ] + rhok[k][j][i+1] - rhok[k-1][j][i+1]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
+                        phi2  = 0.5 * (PHIG(k,j,i+1) + PHIG(k-1,j,i+1));
+                        diff1 = (rhok[k  ][j][i  ] - rhok[k-1][j][i  ]) * phi1;
+                        diff2 = (rhok[k  ][j][i+1] - rhok[k-1][j][i+1]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.5;
+                        //drdz = (rhok[k][j][i  ] - rhok[k-1][j][i  ] + rhok[k][j][i+1] - rhok[k-1][j][i+1]) * 0.5;
                     }
                     else if
                     (
                         // k-left boundary  -> use upwind  only at the corner faces
-                        (
-                            k == 1 &&
-                            (
-                                i==mx-2
-                            )
-                        ) || isOversetIFace(k-1, j, i, i+1, meshTag)
+                        (k == 1 && i==mx-2) || isOversetIFace(k-1, j, i, i+1, meshTag)
                     )
                     {
-                        dbdz = (rhok[k+1][j][i  ] - rhok[k][j][i  ] + rhok[k+1][j][i+1] - rhok[k][j][i+1]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
+                        phi2  = 0.5 * (PHIG(k,j,i+1) + PHIG(k+1,j,i+1));
+                        diff1 = (rhok[k+1][j][i  ] - rhok[k][j][i  ]) * phi1;
+                        diff2 = (rhok[k+1][j][i+1] - rhok[k][j][i+1]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.5;
+                        //drdz = (rhok[k+1][j][i  ] - rhok[k][j][i  ] + rhok[k+1][j][i+1] - rhok[k][j][i+1]) * 0.5;
                     }
                     else
                     {
-                        dbdz = (rhok[k+1][j][i] - rhok[k-1][j][i] + rhok[k+1][j][i+1] - rhok[k-1][j][i+1]) * 0.25;
-                    }
+                        phi1  = 0.5 * (PHIG(k+1,j,i)   + PHIG(k-1,j,i));
+                        phi2  = 0.5 * (PHIG(k+1,j,i+1) + PHIG(k-1,j,i+1));
+                        diff1 = (rhok[k+1][j][i  ] - rhok[k-1][j][i  ]) * phi1;
+                        diff2 = (rhok[k+1][j][i+1] - rhok[k-1][j][i+1]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.25;
+                        //drdz = (rhok[k+1][j][i] - rhok[k-1][j][i] + rhok[k+1][j][i+1] - rhok[k-1][j][i+1]) * 0.25;
+                    }  
 
-                    db[k][j][i].x = g * coor[k][j][i].z * (dbdc * g11_i + dbde *  g12_i + dbdz * g13_i ) * iaj[k][j][i];
-                }
-                else
-                {
-                    db[k][j][i].x = 0;
+                    db[k][j][i].x = (drdc * g11_i + drde *  g12_i + drdz * g13_i) * iaj[k][j][i];
                 }
 
-                // pressure gradient in the j-direction: needs i,k interior, j itself spans 0..my-2 (boundary faces included)
                 if(i > 0 && k > 0)
                 {
+                    // pressure gradient in the j-direction
                     if
                     (
                         // i-right boundary -> use upwind  only at the corner faces
-                        (
-                            i == mx-2 &&
-                            (
-                                j==my-2
-                            )
-                        ) || isOversetJFace(k, j, i+1, j+1, meshTag)
+                        (i == mx-2 && j==my-2) || isOversetJFace(k, j, i+1, j+1, meshTag)
                     )
                     {
-                        dbdc = (rhok[k][j  ][i] - rhok[k][j  ][i-1] + rhok[k][j+1][i] - rhok[k][j+1][i-1]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
+                        phi2  = 0.5 * (PHIG(k,j+1,i) + PHIG(k,j+1,i-1));
+                        diff1 = (rhok[k][j  ][i  ] - rhok[k][j  ][i-1]) * phi1;
+                        diff2 = (rhok[k][j+1][i  ] - rhok[k][j+1][i-1]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.5; 
+                        //drdc = (rhok[k][j  ][i] - rhok[k][j  ][i-1] + rhok[k][j+1][i] - rhok[k][j+1][i-1]) * 0.5;
                     }
                     else if
                     (
                         // i-left boundary -> use upwind  only at the corner faces
-                        (
-                            i == 1 &&
-                            (
-                                j==my-2
-                            )
-                        ) || isOversetJFace(k, j, i-1, j+1, meshTag)
+                        (i == 1 && j==my-2) || isOversetJFace(k, j, i-1, j+1, meshTag)
                     )
                     {
-                        dbdc = (rhok[k][j  ][i+1] - rhok[k][j  ][i] + rhok[k][j+1][i+1] - rhok[k][j+1][i]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i));
+                        phi2  = 0.5 * (PHIG(k,j+1,i+1) + PHIG(k,j+1,i));
+                        diff1 = (rhok[k][j  ][i+1] - rhok[k][j  ][i  ]) * phi1;
+                        diff2 = (rhok[k][j+1][i+1] - rhok[k][j+1][i  ]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.5;
+                        //drdc = (rhok[k][j  ][i+1] - rhok[k][j  ][i] + rhok[k][j+1][i+1] - rhok[k][j+1][i]) * 0.5;
                     }
                     else
                     {
-                        dbdc = (rhok[k][j  ][i+1] - rhok[k][j  ][i-1] + rhok[k][j+1][i+1] - rhok[k][j+1][i-1]) * 0.25;
+                        phi1  = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i-1));
+                        phi2  = 0.5 * (PHIG(k,j+1,i+1) + PHIG(k,j+1,i-1));
+                        diff1 = (rhok[k][j  ][i+1] - rhok[k][j  ][i-1]) * phi1;
+                        diff2 = (rhok[k][j+1][i+1] - rhok[k][j+1][i-1]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.25;
+                        //drdc = (rhok[k][j  ][i+1] - rhok[k][j  ][i-1] + rhok[k][j+1][i+1] - rhok[k][j+1][i-1]) * 0.25;
                     }
 
-                    if( j==my-2 && mesh->jj_periodic)
-                    {
-                        dbde = rhok[k][my+1][i] - rhok[k][j][i];
-                    }
-                    else
-                    {
-                        dbde = rhok[k][j+1][i] - rhok[k][j][i];
-                    }
+                    drde = (rhok[k][j+1][i] - rhok[k][j][i]) * 0.5 * (PHIG(k,j+1,i) + PHIG(k,j,i));
 
                     if
                     (
                         // k-right boundary -> use upwind  only at the corner faces
-                        (
-                            k == mz-2 &&
-                            (
-                                j== my-2
-                            )
-                        ) || isOversetJFace(k+1, j, i, j+1, meshTag)
+                        (k == mz-2 && j== my-2) || isOversetJFace(k+1, j, i, j+1, meshTag)
                     )
                     {
-                        dbdz = (rhok[k][j  ][i] - rhok[k-1][j  ][i] + rhok[k][j+1][i] - rhok[k-1][j+1][i]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
+                        phi2  = 0.5 * (PHIG(k,j+1,i) + PHIG(k-1,j+1,i));
+                        diff1 = (rhok[k  ][j  ][i  ] - rhok[k-1][j  ][i  ]) * phi1;
+                        diff2 = (rhok[k  ][j+1][i  ] - rhok[k-1][j+1][i  ]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.5;
+                        //drdz = (rhok[k][j  ][i] - rhok[k-1][j  ][i] + rhok[k][j+1][i] - rhok[k-1][j+1][i]) * 0.5;
                     }
                     else if
                     (
                         // k-left boundary -> use upwind  only at the corner faces
-                        (
-                            k == 1 &&
-                            (
-                                j== my-2
-                            )
-                        ) || isOversetJFace(k-1, j, i, j+1, meshTag)
+                        (k == 1 && j== my-2) || isOversetJFace(k-1, j, i, j+1, meshTag)
                     )
                     {
-                        dbdz = (rhok[k+1][j  ][i] - rhok[k][j  ][i] + rhok[k+1][j+1][i] - rhok[k][j+1][i]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
+                        phi2  = 0.5 * (PHIG(k,j+1,i) + PHIG(k+1,j+1,i));
+                        diff1 = (rhok[k+1][j  ][i  ] - rhok[k][j  ][i  ]) * phi1;
+                        diff2 = (rhok[k+1][j+1][i  ] - rhok[k][j+1][i  ]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.5;
+                        //drdz = (rhok[k+1][j  ][i] - rhok[k][j  ][i] + rhok[k+1][j+1][i] - rhok[k][j+1][i]) * 0.5;
                     }
                     else
                     {
-                        dbdz = (rhok[k+1][j  ][i] - rhok[k-1][j  ][i] + rhok[k+1][j+1][i] - rhok[k-1][j+1][i]) * 0.25;
+                        phi1  = 0.5 * (PHIG(k+1,j,i)   + PHIG(k-1,j,i));
+                        phi2  = 0.5 * (PHIG(k+1,j+1,i) + PHIG(k-1,j+1,i));
+                        diff1 = (rhok[k+1][j  ][i  ] - rhok[k-1][j  ][i  ]) * phi1;
+                        diff2 = (rhok[k+1][j+1][i  ] - rhok[k-1][j+1][i  ]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.25;
+                        //drdz = (rhok[k+1][j  ][i] - rhok[k-1][j  ][i] + rhok[k+1][j+1][i] - rhok[k-1][j+1][i]) * 0.25;
                     }
 
-                    db[k][j][i].y = g * coor[k][j][i].z * (dbdc * g21_j + dbde * g22_j + dbdz * g23_j ) * jaj[k][j][i];
-                }
-                else
-                {
-                    db[k][j][i].y = 0;
+                    db[k][j][i].y = (drdc * g21_j + drde * g22_j + drdz * g23_j) * jaj[k][j][i];
                 }
 
-                // pressure gradient in the k-direction: needs i,j interior, k itself spans 0..mz-2 (boundary faces included)
+                // pressure gradient in the k-direction
                 if(i > 0 && j > 0)
                 {
                     if
                     (
                         // i-right boundary -> use upwind  only at the corner faces
-                        (
-                            i == mx - 2 &&
-                            (
-                                k==mz-2
-                            )
-                        ) || isOversetKFace(k, j, i+1, k+1, meshTag)
+                        (i == mx - 2 && k==mz-2) || isOversetKFace(k, j, i+1, k+1, meshTag)
                     )
                     {
-                        dbdc = (rhok[k  ][j][i] - rhok[k  ][j][i-1] + rhok[k+1][j][i] - rhok[k+1][j][i-1]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
+                        phi2  = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j,i-1));
+                        diff1 = (rhok[k  ][j][i  ] - rhok[k  ][j][i-1]) * phi1;
+                        diff2 = (rhok[k+1][j][i  ] - rhok[k+1][j][i-1]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.5;
+                        //drdc = (rhok[k  ][j][i] - rhok[k  ][j][i-1] + rhok[k+1][j][i] - rhok[k+1][j][i-1]) * 0.5;
                     }
                     else if
                     (
                         // i-left boundary -> use upwind  only at the corner faces
-                        (
-                            i == 1 &&
-                            (
-                                k == mz - 2
-                            )
-                        ) || isOversetKFace(k, j, i-1, k+1, meshTag)
+                        (i == 1 && k == mz - 2) || isOversetKFace(k, j, i-1, k+1, meshTag)
                     )
                     {
-                        dbdc = (rhok[k  ][j][i+1] - rhok[k  ][j][i] + rhok[k+1][j][i+1] - rhok[k+1][j][i]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i+1));
+                        phi2  = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j,i+1));
+                        diff1 = (rhok[k  ][j][i+1] - rhok[k  ][j][i  ]) * phi1;
+                        diff2 = (rhok[k+1][j][i+1] - rhok[k+1][j][i  ]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.5;
+                        //drdc = (rhok[k  ][j][i+1] - rhok[k  ][j][i] + rhok[k+1][j][i+1] - rhok[k+1][j][i]) * 0.5;
                     }
                     else
                     {
-                        dbdc = (rhok[k  ][j][i+1] - rhok[k  ][j][i-1] + rhok[k+1][j][i+1] - rhok[k+1][j][i-1]) * 0.25;
+                        phi1  = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i-1));
+                        phi2  = 0.5 * (PHIG(k+1,j,i+1) + PHIG(k+1,j,i-1));
+                        diff1 = (rhok[k  ][j][i+1] - rhok[k  ][j][i-1]) * phi1;
+                        diff2 = (rhok[k+1][j][i+1] - rhok[k+1][j][i-1]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.25;
+                        //drdc = (rhok[k  ][j][i+1] - rhok[k  ][j][i-1] + rhok[k+1][j][i+1] - rhok[k+1][j][i-1]) * 0.25;
                     }
 
                     if
                     (
                         // j-right boundary -> use upwind  only at the corner faces
-                        (
-                            j == my - 2 &&
-                            (
-                                k==mz-2
-                            )
-                        ) || isOversetKFace(k, j+1, i, k+1, meshTag)
+                        (j == my - 2 && k==mz-2) || isOversetKFace(k, j+1, i, k+1, meshTag)
                     )
                     {
-                        dbde = (rhok[k  ][j][i] - rhok[k  ][j-1][i] + rhok[k+1][j][i] - rhok[k+1][j-1][i]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
+                        phi2  = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j-1,i));
+                        diff1 = (rhok[k  ][j  ][i  ] - rhok[k  ][j-1][i  ]) * phi1;
+                        diff2 = (rhok[k+1][j  ][i  ] - rhok[k+1][j-1][i  ]) * phi2;
+                        drde  = (diff1 + diff2) * 0.5;
+                        //drde = (rhok[k  ][j][i] - rhok[k  ][j-1][i] + rhok[k+1][j][i] - rhok[k+1][j-1][i]) * 0.5;
                     }
                     else if
                     (
                         // j-left boundary -> use upwind  only at the corner faces
-                        (
-                            j == 1 &&
-                            (
-                                k==mz-2
-                            )
-                        ) || isOversetKFace(k, j-1, i, k+1, meshTag)
+                        (j == 1 && k==mz-2)  || isOversetKFace(k, j-1, i, k+1, meshTag)
                     )
                     {
-                        dbde = (rhok[k  ][j+1][i] - rhok[k  ][j][i] + rhok[k+1][j+1][i] - rhok[k+1][j][i]) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
+                        phi2  = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j+1,i));
+                        diff1 = (rhok[k  ][j+1][i  ] - rhok[k  ][j  ][i  ]) * phi1;
+                        diff2 = (rhok[k+1][j+1][i  ] - rhok[k+1][j  ][i  ]) * phi2;
+                        drde  = (diff1 + diff2) * 0.5;
+                        //drde = (rhok[k  ][j+1][i] - rhok[k  ][j][i] + rhok[k+1][j+1][i] - rhok[k+1][j][i]) * 0.5;
                     }
                     else
                     {
-                        dbde = (rhok[k  ][j+1][i] - rhok[k  ][j-1][i] + rhok[k+1][j+1][i] - rhok[k+1][j-1][i]) * 0.25;
+                        phi1  = 0.5 * (PHIG(k,j+1,i)   + PHIG(k,j-1,i));
+                        phi2  = 0.5 * (PHIG(k+1,j+1,i) + PHIG(k+1,j-1,i));
+                        diff1 = (rhok[k  ][j+1][i  ] - rhok[k  ][j-1][i  ]) * phi1;
+                        diff2 = (rhok[k+1][j+1][i  ] - rhok[k+1][j-1][i  ]) * phi2;
+                        drde  = (diff1 + diff2) * 0.25;
+                        //drde = (rhok[k  ][j+1][i] - rhok[k  ][j-1][i] + rhok[k+1][j+1][i] - rhok[k+1][j-1][i]) * 0.25;
                     }
 
-                    if( k==mz-2 && mesh->kk_periodic)
-                    {
-                        dbdz = rhok[mz+1][j][i] - rhok[k][j][i];
-                    }
-                    else
-                    {
-                        dbdz = (rhok[k+1][j][i] - rhok[k][j][i]);
-                    }
+                    drdz = (rhok[k+1][j][i] - rhok[k][j][i]) * 0.5 * (PHIG(k+1,j,i) + PHIG(k,j,i));
 
-                    db[k][j][i].z = g * coor[k][j][i].z * (dbdc * g31_k + dbde * g32_k + dbdz * g33_k ) * kaj[k][j][i];
-                }
-                else
-                {
-                    db[k][j][i].z = 0;
-                }
-
-                // zero out overset fringe faces (not physical boundaries: those already hold real one-sided values above)
-                if(isOversetIFace(k, j, i, i+1, meshTag))
-                {
-                    db[k][j][i].x = 0;
-                }
-                if(isOversetJFace(k, j, i, j+1, meshTag))
-                {
-                    db[k][j][i].y = 0;
-                }
-                if(isOversetKFace(k, j, i, k+1, meshTag))
-                {
-                    db[k][j][i].z = 0;
+                    db[k][j][i].z = (drdc * g31_k + drde * g32_k + drdz * g33_k) * kaj[k][j][i];
                 }
             }
         }
@@ -656,11 +634,10 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
     DMDAVecRestoreArray(da,  mesh->lIAj,  &iaj);
     DMDAVecRestoreArray(da,  mesh->lJAj,  &jaj);
     DMDAVecRestoreArray(da,  mesh->lKAj,  &kaj);
+    DMDAVecRestoreArray(fda, mesh->lCent, &cent);
 
     DMDAVecRestoreArray(da,  teqn->lTmprt,      &tmprt);
     DMDAVecRestoreArray(fda, teqn->ghGradRhok,  &db);
-
-    DMDAVecRestoreArray(fda, Coor, &coor);
 
     return(0);
 

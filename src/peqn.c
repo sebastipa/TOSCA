@@ -3325,7 +3325,6 @@ PetscErrorCode GradP4thOrder(peqn_ *peqn)
     DMDAVecGetArray(da,  peqn->lP,  &p);
     DMDAVecGetArray(fda, ueqn->dP, &dp);
 
-    // faces run from 0 to mx-2/my-2/mz-2; ghost cells 0 and m-1 already hold the correct p (BC-consistent regardless of periodicity), so only the two boundary faces (and overset/IBM proximity) need a shortened stencil
     for (k=zs; k<lze; k++) 
     {
         for (j=ys; j<lye; j++)

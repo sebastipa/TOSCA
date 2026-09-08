@@ -2897,87 +2897,34 @@ PetscErrorCode Buoyancy(ueqn_ *ueqn, PetscReal scale)
     PetscInt      zs    = info.zs, ze = info.zs + info.zm;
     PetscInt      mx    = info.mx, my = info.my, mz = info.mz;
 
-    Cmpnts        ***btheta, ***gcont;
+    Cmpnts        ***btheta;
     Cmpnts        ***icsi, ***jeta, ***kzet, ***cent;
     PetscReal     ***nvert, ***tmprt, ***aj, ***meshTag;
 
     PetscInt      i, j, k;
     PetscInt      lxs, lxe, lys, lye, lzs, lze;
 
-    Cmpnts        gravity;
-                  gravity.x = 0;
-                  gravity.y = 0;
-                  gravity.z = -9.81;
+    Cmpnts        gravity  = nSet(teqn->access->constants->gravity);
 
     PetscReal     tRef;
-    if(ueqn->access->flags->isAblActive) tRef = ueqn->access->abl->tRef;
-    else                                 tRef = ueqn->access->constants->tRef;
-
+    if (teqn->access->flags->isAblActive) 
+        tRef = teqn->access->abl->tRef;
+    else
+        tRef = teqn->access->constants->tRef;
 
     lxs = xs; lxe = xe; if (xs==0) lxs = xs+1; if (xe==mx) lxe = xe-1;
     lys = ys; lye = ye; if (ys==0) lys = ys+1; if (ye==my) lye = ye-1;
     lzs = zs; lze = ze; if (zs==0) lzs = zs+1; if (ze==mz) lze = ze-1;
 
-    DMDAVecGetArray(fda, ueqn->gCont,  &gcont);
-    DMDAVecGetArray(fda, mesh->lICsi,  &icsi);
-    DMDAVecGetArray(fda, mesh->lJEta,  &jeta);
-    DMDAVecGetArray(fda, mesh->lKZet,  &kzet);
-    DMDAVecGetArray(da,  mesh->lAj,    &aj);
-    DMDAVecGetArray(da,  teqn->lTmprt, &tmprt);
-    DMDAVecGetArray(fda, mesh->lCent,  &cent);
-
     VecSet(ueqn->bTheta, 0.0);
-    DMDAVecGetArray(fda, ueqn->bTheta,  &btheta);
-
-    for(k=zs; k<lze; k++)
-    {
-        for(j=ys; j<lye; j++)
-        {
-            for(i=xs; i<lxe; i++)
-            {
-                if(j > 0 && k > 0)
-                {
-                    gcont[k][j][i].x
-                    =
-                    (
-                        gravity.x * icsi[k][j][i].x +
-                        gravity.y * icsi[k][j][i].y +
-                        gravity.z * icsi[k][j][i].z
-                    );
-                }
-
-                if(i > 0 && k > 0)
-                {
-                    gcont[k][j][i].y
-                    =
-                    (
-                        gravity.x * jeta[k][j][i].x +
-                        gravity.y * jeta[k][j][i].y +
-                        gravity.z * jeta[k][j][i].z
-                    );
-                }
-
-                if(i > 0 && j > 0)
-                {
-                    gcont[k][j][i].z
-                    =
-                    (
-                        gravity.x * kzet[k][j][i].x +
-                        gravity.y * kzet[k][j][i].y +
-                        gravity.z * kzet[k][j][i].z
-                    );
-                }
-            }
-        }
-    }
-
-    DMDAVecRestoreArray(fda, mesh->lICsi,  &icsi);
-    DMDAVecRestoreArray(fda, mesh->lJEta,  &jeta);
-    DMDAVecRestoreArray(fda, mesh->lKZet,  &kzet);
-    DMDAVecRestoreArray(da,  mesh->lAj,    &aj);
-
-    DMDAVecGetArray(da, mesh->lNvert, &nvert);
+    DMDAVecGetArray(fda, mesh->lICsi,   &icsi);
+    DMDAVecGetArray(fda, mesh->lJEta,   &jeta);
+    DMDAVecGetArray(fda, mesh->lKZet,   &kzet);
+    DMDAVecGetArray(da, mesh->lNvert,   &nvert);
     DMDAVecGetArray(da, mesh->lmeshTag, &meshTag);
+
+    DMDAVecGetArray(da,  teqn->lTmprt,  &tmprt);
+    DMDAVecGetArray(fda, ueqn->bTheta,  &btheta);
 
     for (k=zs; k<lze; k++)
     {
@@ -2996,10 +2943,8 @@ PetscErrorCode Buoyancy(ueqn_ *ueqn, PetscReal scale)
                     +=
                     scale *
                     (
-                        gcont[k][j][i].x *
+                        nDot(gravity, icsi[k][j][i]) *
                         (tRef - tempI) / tRef
-                        //(tempRefI - tempI) / tRef
-                        //(2* tRef - tempI) / tRef
                     );
                 }
 
@@ -3009,10 +2954,8 @@ PetscErrorCode Buoyancy(ueqn_ *ueqn, PetscReal scale)
                     +=
                     scale *
                     (
-                        gcont[k][j][i].y *
+                        nDot(gravity, jeta[k][j][i]) *
                         (tRef - tempJ) / tRef
-                        //(tempRefJ - tempJ) / tRef
-                        //(2* tRef - tempJ) / tRef
                     );
                 }
 
@@ -3022,22 +2965,22 @@ PetscErrorCode Buoyancy(ueqn_ *ueqn, PetscReal scale)
                     +=
                     scale *
                     (
-                        gcont[k][j][i].z *
+                        nDot(gravity, kzet[k][j][i]) *
                         (tRef - tempK) / tRef
-                        //(tempRefK - tempK) / tRef
-                        //(2* tRef - tempK) / tRef
                     );
                 }
             }
         }
     }
 
-    DMDAVecRestoreArray(fda, ueqn->bTheta,  &btheta);
-    DMDAVecRestoreArray(da,  teqn->lTmprt,  &tmprt);
     DMDAVecRestoreArray(da,  mesh->lNvert,  &nvert);
     DMDAVecRestoreArray(da, mesh->lmeshTag, &meshTag);
-    DMDAVecRestoreArray(fda, ueqn->gCont,   &gcont);
-    DMDAVecRestoreArray(fda, mesh->lCent,   &cent);
+    DMDAVecRestoreArray(fda, mesh->lICsi,   &icsi);
+    DMDAVecRestoreArray(fda, mesh->lJEta,   &jeta);
+    DMDAVecRestoreArray(fda, mesh->lKZet,   &kzet);
+
+    DMDAVecRestoreArray(fda, ueqn->bTheta,  &btheta);
+    DMDAVecRestoreArray(da,  teqn->lTmprt,  &tmprt);
 
     return(0);
 }

@@ -307,22 +307,19 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
     PetscReal     ***rho, ***nvert, ***meshTag;
     PetscReal     ***iaj, ***jaj, ***kaj;
 
-    Cmpnts        gravity  = nSet(aeqn->access->constants->gravity);
-    Cmpnts        vertical = nUnit(nScale(-1.0, gravity));
-    PetscReal     Href     = aeqn->access->constants->Href;
-
     PetscInt      i, j, k;
     PetscInt      lxs, lxe, lys, lye, lzs, lze;
 
     PetscReal     drdc, drde, drdz;
+    PetscReal     phi1, phi2, diff1, diff2;
 
     lxs = xs; lxe = xe; if (xs==0) lxs = xs+1; if (xe==mx) lxe = xe-1;
     lys = ys; lye = ye; if (ys==0) lys = ys+1; if (ye==my) lye = ye-1;
     lzs = zs; lze = ze; if (zs==0) lzs = zs+1; if (ze==mz) lze = ze-1;
 
-    PetscInt periodic_i = mesh->i_periodic + mesh->ii_periodic,
-             periodic_j = mesh->j_periodic + mesh->jj_periodic,
-             periodic_k = mesh->k_periodic + mesh->kk_periodic;
+    Cmpnts        gravity  = nSet(aeqn->access->constants->gravity);
+    Cmpnts        vertical = nUnit(nScale(-1.0, gravity));
+    PetscReal     Href     = aeqn->access->constants->Href;
 
     VecSet(aeqn->dRho, 0.0);
 
@@ -345,9 +342,6 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
     DMDAVecGetArray(fda, aeqn->dRho, &drho);
     DMDAVecGetArray(da,  aeqn->lRho, &rho);
 
-    PetscReal coeff_i, coeff_j, coeff_k;
-    PetscReal phi1, phi2;
-
     for (k=zs; k<lze; k++)
     {
         for (j=ys; j<lye; j++)
@@ -364,10 +358,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                 PetscReal g32_k = (keta[k][j][i].x * kzet[k][j][i].x + keta[k][j][i].y * kzet[k][j][i].y + keta[k][j][i].z * kzet[k][j][i].z);
                 PetscReal g33_k = (kzet[k][j][i].x * kzet[k][j][i].x + kzet[k][j][i].y * kzet[k][j][i].y + kzet[k][j][i].z * kzet[k][j][i].z);
 
-                if
-                (
-                    j > 0 && k > 0                 // i itself ranges over all faces 0..mx-2 (boundary faces included)
-                )
+                if(j > 0 && k > 0)
                 {
                     // density gradient in the i-direction
                     drdc = (rho[k][j][i+1] - rho[k][j][i]) * 0.5 * (PHIG(k,j,i+1) + PHIG(k,j,i));   
@@ -378,11 +369,11 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (j==my-2 && i==mx-2) || isOversetIFace(k, j+1, i, i+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j,i+1) + PHIG(k,j-1,i+1));
-                        PetscReal diff_1 = (rho[k][j  ][i  ] - rho[k][j-1][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k][j  ][i+1] - rho[k][j-1][i+1]) * coeff_2;
-                        drde = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
+                        phi2  = 0.5 * (PHIG(k,j,i+1) + PHIG(k,j-1,i+1));
+                        diff1 = (rho[k][j  ][i  ] - rho[k][j-1][i  ]) * phi1;
+                        diff2 = (rho[k][j  ][i+1] - rho[k][j-1][i+1]) * phi2;
+                        drde  = (diff1 + diff2) * 0.5;
                     }
                     else if
                     (
@@ -390,20 +381,20 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (j == 1 && i == mx-2) || isOversetIFace(k, j-1, i, i+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j,i+1) + PHIG(k,j+1,i+1));
-                        PetscReal diff_1 = (rho[k][j+1][i  ] - rho[k][j  ][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k][j+1][i+1] - rho[k][j  ][i+1]) * coeff_2;
-                        drde = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
+                        phi2  = 0.5 * (PHIG(k,j,i+1) + PHIG(k,j+1,i+1));
+                        diff1 = (rho[k][j+1][i  ] - rho[k][j  ][i  ]) * phi1;
+                        diff2 = (rho[k][j+1][i+1] - rho[k][j  ][i+1]) * phi2;
+                        drde  = (diff1 + diff2) * 0.5;
                         //drde = (rho[k][j+1][i  ] - rho[k][j  ][i  ] + rho[k][j+1][i+1] - rho[k][j  ][i+1]) * 0.5;
                     }
                     else
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j+1,i) + PHIG(k,j-1,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j+1,i+1) + PHIG(k,j-1,i+1));
-                        PetscReal diff_1 = (rho[k][j+1][i  ] - rho[k][j-1][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k][j+1][i+1] - rho[k][j-1][i+1]) * coeff_2;
-                        drde = (diff_1 + diff_2) * 0.25;
+                        phi1  = 0.5 * (PHIG(k,j+1,i)   + PHIG(k,j-1,i));
+                        phi2  = 0.5 * (PHIG(k,j+1,i+1) + PHIG(k,j-1,i+1));
+                        diff1 = (rho[k][j+1][i  ] - rho[k][j-1][i  ]) * phi1;
+                        diff2 = (rho[k][j+1][i+1] - rho[k][j-1][i+1]) * phi2;
+                        drde  = (diff1 + diff2) * 0.25;
                         //drde = (rho[k][j+1][i] - rho[k][j-1][i] + rho[k][j+1][i+1] - rho[k][j-1][i+1]) * 0.25;
                     }
 
@@ -413,11 +404,11 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (k == mz-2 && i==mx-2) || isOversetIFace(k+1, j, i, i+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j,i+1) + PHIG(k-1,j,i+1));
-                        PetscReal diff_1 = (rho[k  ][j][i  ] - rho[k-1][j][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k  ][j][i+1] - rho[k-1][j][i+1]) * coeff_2;
-                        drdz = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
+                        phi2  = 0.5 * (PHIG(k,j,i+1) + PHIG(k-1,j,i+1));
+                        diff1 = (rho[k  ][j][i  ] - rho[k-1][j][i  ]) * phi1;
+                        diff2 = (rho[k  ][j][i+1] - rho[k-1][j][i+1]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.5;
                         //drdz = (rho[k][j][i  ] - rho[k-1][j][i  ] + rho[k][j][i+1] - rho[k-1][j][i+1]) * 0.5;
                     }
                     else if
@@ -426,30 +417,27 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (k == 1 && i==mx-2) || isOversetIFace(k-1, j, i, i+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j,i+1) + PHIG(k+1,j,i+1));
-                        PetscReal diff_1 = (rho[k+1][j][i  ] - rho[k][j][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j][i+1] - rho[k][j][i+1]) * coeff_2;
-                        drdz = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
+                        phi2  = 0.5 * (PHIG(k,j,i+1) + PHIG(k+1,j,i+1));
+                        diff1 = (rho[k+1][j][i  ] - rho[k][j][i  ]) * phi1;
+                        diff2 = (rho[k+1][j][i+1] - rho[k][j][i+1]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.5;
                         //drdz = (rho[k+1][j][i  ] - rho[k][j][i  ] + rho[k+1][j][i+1] - rho[k][j][i+1]) * 0.5;
                     }
                     else
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k+1,j,i)   + PHIG(k-1,j,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k+1,j,i+1) + PHIG(k-1,j,i+1));
-                        PetscReal diff_1 = (rho[k+1][j][i  ] - rho[k-1][j][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j][i+1] - rho[k-1][j][i+1]) * coeff_2;
-                        drdz = (diff_1 + diff_2) * 0.25;
+                        phi1  = 0.5 * (PHIG(k+1,j,i)   + PHIG(k-1,j,i));
+                        phi2  = 0.5 * (PHIG(k+1,j,i+1) + PHIG(k-1,j,i+1));
+                        diff1 = (rho[k+1][j][i  ] - rho[k-1][j][i  ]) * phi1;
+                        diff2 = (rho[k+1][j][i+1] - rho[k-1][j][i+1]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.25;
                         //drdz = (rho[k+1][j][i] - rho[k-1][j][i] + rho[k+1][j][i+1] - rho[k-1][j][i+1]) * 0.25;
                     }  
 
                     drho[k][j][i].x = (drdc * g11_i + drde *  g12_i + drdz * g13_i) * iaj[k][j][i];
                 }
 
-                if
-                (
-                    i > 0 && k > 0                 // j itself ranges over all faces 0..my-2 (boundary faces included)
-                )
+                if(i > 0 && k > 0)
                 {
                     // pressure gradient in the j-direction
                     if
@@ -458,11 +446,11 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (i == mx-2 && j==my-2) || isOversetJFace(k, j, i+1, j+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j+1,i) + PHIG(k,j+1,i-1));
-                        PetscReal diff_1 = (rho[k][j  ][i  ] - rho[k][j  ][i-1]) * coeff_1;
-                        PetscReal diff_2 = (rho[k][j+1][i  ] - rho[k][j+1][i-1]) * coeff_2;
-                        drdc = (diff_1 + diff_2) * 0.5; 
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
+                        phi2  = 0.5 * (PHIG(k,j+1,i) + PHIG(k,j+1,i-1));
+                        diff1 = (rho[k][j  ][i  ] - rho[k][j  ][i-1]) * phi1;
+                        diff2 = (rho[k][j+1][i  ] - rho[k][j+1][i-1]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.5; 
                         //drdc = (rho[k][j  ][i] - rho[k][j  ][i-1] + rho[k][j+1][i] - rho[k][j+1][i-1]) * 0.5;
                     }
                     else if
@@ -471,20 +459,20 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (i == 1 && j==my-2) || isOversetJFace(k, j, i-1, j+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j+1,i+1) + PHIG(k,j+1,i));
-                        PetscReal diff_1 = (rho[k][j  ][i+1] - rho[k][j  ][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k][j+1][i+1] - rho[k][j+1][i  ]) * coeff_2;
-                        drdc = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i));
+                        phi2  = 0.5 * (PHIG(k,j+1,i+1) + PHIG(k,j+1,i));
+                        diff1 = (rho[k][j  ][i+1] - rho[k][j  ][i  ]) * phi1;
+                        diff2 = (rho[k][j+1][i+1] - rho[k][j+1][i  ]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.5;
                         //drdc = (rho[k][j  ][i+1] - rho[k][j  ][i] + rho[k][j+1][i+1] - rho[k][j+1][i]) * 0.5;
                     }
                     else
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i-1));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j+1,i+1) + PHIG(k,j+1,i-1));
-                        PetscReal diff_1 = (rho[k][j  ][i+1] - rho[k][j  ][i-1]) * coeff_1;
-                        PetscReal diff_2 = (rho[k][j+1][i+1] - rho[k][j+1][i-1]) * coeff_2;
-                        drdc = (diff_1 + diff_2) * 0.25;
+                        phi1  = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i-1));
+                        phi2  = 0.5 * (PHIG(k,j+1,i+1) + PHIG(k,j+1,i-1));
+                        diff1 = (rho[k][j  ][i+1] - rho[k][j  ][i-1]) * phi1;
+                        diff2 = (rho[k][j+1][i+1] - rho[k][j+1][i-1]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.25;
                         //drdc = (rho[k][j  ][i+1] - rho[k][j  ][i-1] + rho[k][j+1][i+1] - rho[k][j+1][i-1]) * 0.25;
                     }
 
@@ -496,11 +484,11 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (k == mz-2 && j== my-2) || isOversetJFace(k+1, j, i, j+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j+1,i) + PHIG(k-1,j+1,i));
-                        PetscReal diff_1 = (rho[k  ][j  ][i  ] - rho[k-1][j  ][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k  ][j+1][i  ] - rho[k-1][j+1][i  ]) * coeff_2;
-                        drdz = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
+                        phi2  = 0.5 * (PHIG(k,j+1,i) + PHIG(k-1,j+1,i));
+                        diff1 = (rho[k  ][j  ][i  ] - rho[k-1][j  ][i  ]) * phi1;
+                        diff2 = (rho[k  ][j+1][i  ] - rho[k-1][j+1][i  ]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.5;
                         //drdz = (rho[k][j  ][i] - rho[k-1][j  ][i] + rho[k][j+1][i] - rho[k-1][j+1][i]) * 0.5;
                     }
                     else if
@@ -509,20 +497,20 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (k == 1 && j== my-2) || isOversetJFace(k-1, j, i, j+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k,j+1,i) + PHIG(k+1,j+1,i));
-                        PetscReal diff_1 = (rho[k+1][j  ][i  ] - rho[k][j  ][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j+1][i  ] - rho[k][j+1][i  ]) * coeff_2;
-                        drdz = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
+                        phi2  = 0.5 * (PHIG(k,j+1,i) + PHIG(k+1,j+1,i));
+                        diff1 = (rho[k+1][j  ][i  ] - rho[k][j  ][i  ]) * phi1;
+                        diff2 = (rho[k+1][j+1][i  ] - rho[k][j+1][i  ]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.5;
                         //drdz = (rho[k+1][j  ][i] - rho[k][j  ][i] + rho[k+1][j+1][i] - rho[k][j+1][i]) * 0.5;
                     }
                     else
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k+1,j,i)   + PHIG(k-1,j,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k+1,j+1,i) + PHIG(k-1,j+1,i));
-                        PetscReal diff_1 = (rho[k+1][j  ][i  ] - rho[k-1][j  ][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j+1][i  ] - rho[k-1][j+1][i  ]) * coeff_2;
-                        drdz = (diff_1 + diff_2) * 0.25;
+                        phi1  = 0.5 * (PHIG(k+1,j,i)   + PHIG(k-1,j,i));
+                        phi2  = 0.5 * (PHIG(k+1,j+1,i) + PHIG(k-1,j+1,i));
+                        diff1 = (rho[k+1][j  ][i  ] - rho[k-1][j  ][i  ]) * phi1;
+                        diff2 = (rho[k+1][j+1][i  ] - rho[k-1][j+1][i  ]) * phi2;
+                        drdz  = (diff1 + diff2) * 0.25;
                         //drdz = (rho[k+1][j  ][i] - rho[k-1][j  ][i] + rho[k+1][j+1][i] - rho[k-1][j+1][i]) * 0.25;
                     }
 
@@ -530,10 +518,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                 }
 
                 // pressure gradient in the k-direction
-                if
-                (
-                    i > 0 && j > 0                 // k itself ranges over all faces 0..mz-2 (boundary faces included)
-                )
+                if(i > 0 && j > 0)
                 {
                     if
                     (
@@ -541,11 +526,11 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (i == mx - 2 && k==mz-2) || isOversetKFace(k, j, i+1, k+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j,i-1));
-                        PetscReal diff_1 = (rho[k  ][j][i  ] - rho[k  ][j][i-1]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j][i  ] - rho[k+1][j][i-1]) * coeff_2;
-                        drdc = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
+                        phi2  = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j,i-1));
+                        diff1 = (rho[k  ][j][i  ] - rho[k  ][j][i-1]) * phi1;
+                        diff2 = (rho[k+1][j][i  ] - rho[k+1][j][i-1]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.5;
                         //drdc = (rho[k  ][j][i] - rho[k  ][j][i-1] + rho[k+1][j][i] - rho[k+1][j][i-1]) * 0.5;
                     }
                     else if
@@ -554,20 +539,20 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (i == 1 && k == mz - 2) || isOversetKFace(k, j, i-1, k+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i+1));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j,i+1));
-                        PetscReal diff_1 = (rho[k  ][j][i+1] - rho[k  ][j][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j][i+1] - rho[k+1][j][i  ]) * coeff_2;
-                        drdc = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i+1));
+                        phi2  = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j,i+1));
+                        diff1 = (rho[k  ][j][i+1] - rho[k  ][j][i  ]) * phi1;
+                        diff2 = (rho[k+1][j][i+1] - rho[k+1][j][i  ]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.5;
                         //drdc = (rho[k  ][j][i+1] - rho[k  ][j][i] + rho[k+1][j][i+1] - rho[k+1][j][i]) * 0.5;
                     }
                     else
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i-1));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k+1,j,i+1) + PHIG(k+1,j,i-1));
-                        PetscReal diff_1 = (rho[k  ][j][i+1] - rho[k  ][j][i-1]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j][i+1] - rho[k+1][j][i-1]) * coeff_2;
-                        drdc = (diff_1 + diff_2) * 0.25;
+                        phi1  = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i-1));
+                        phi2  = 0.5 * (PHIG(k+1,j,i+1) + PHIG(k+1,j,i-1));
+                        diff1 = (rho[k  ][j][i+1] - rho[k  ][j][i-1]) * phi1;
+                        diff2 = (rho[k+1][j][i+1] - rho[k+1][j][i-1]) * phi2;
+                        drdc  = (diff1 + diff2) * 0.25;
                         //drdc = (rho[k  ][j][i+1] - rho[k  ][j][i-1] + rho[k+1][j][i+1] - rho[k+1][j][i-1]) * 0.25;
                     }
 
@@ -577,11 +562,11 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (j == my - 2 && k==mz-2) || isOversetKFace(k, j+1, i, k+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j-1,i));
-                        PetscReal diff_1 = (rho[k  ][j  ][i  ] - rho[k  ][j-1][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j  ][i  ] - rho[k+1][j-1][i  ]) * coeff_2;
-                        drde = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
+                        phi2  = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j-1,i));
+                        diff1 = (rho[k  ][j  ][i  ] - rho[k  ][j-1][i  ]) * phi1;
+                        diff2 = (rho[k+1][j  ][i  ] - rho[k+1][j-1][i  ]) * phi2;
+                        drde  = (diff1 + diff2) * 0.5;
                         //drde = (rho[k  ][j][i] - rho[k  ][j-1][i] + rho[k+1][j][i] - rho[k+1][j-1][i]) * 0.5;
                     }
                     else if
@@ -590,20 +575,20 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         (j == 1 && k==mz-2)  || isOversetKFace(k, j-1, i, k+1, meshTag)
                     )
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j+1,i));
-                        PetscReal diff_1 = (rho[k  ][j+1][i  ] - rho[k  ][j  ][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j+1][i  ] - rho[k+1][j  ][i  ]) * coeff_2;
-                        drde = (diff_1 + diff_2) * 0.5;
+                        phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
+                        phi2  = 0.5 * (PHIG(k+1,j,i) + PHIG(k+1,j+1,i));
+                        diff1 = (rho[k  ][j+1][i  ] - rho[k  ][j  ][i  ]) * phi1;
+                        diff2 = (rho[k+1][j+1][i  ] - rho[k+1][j  ][i  ]) * phi2;
+                        drde  = (diff1 + diff2) * 0.5;
                         //drde = (rho[k  ][j+1][i] - rho[k  ][j][i] + rho[k+1][j+1][i] - rho[k+1][j][i]) * 0.5;
                     }
                     else
                     {
-                        PetscReal coeff_1 = 0.5 * (PHIG(k,j+1,i)   + PHIG(k,j-1,i));
-                        PetscReal coeff_2 = 0.5 * (PHIG(k+1,j+1,i) + PHIG(k+1,j-1,i));
-                        PetscReal diff_1 = (rho[k  ][j+1][i  ] - rho[k  ][j-1][i  ]) * coeff_1;
-                        PetscReal diff_2 = (rho[k+1][j+1][i  ] - rho[k+1][j-1][i  ]) * coeff_2;
-                        drde = (diff_1 + diff_2) * 0.25;
+                        phi1  = 0.5 * (PHIG(k,j+1,i)   + PHIG(k,j-1,i));
+                        phi2  = 0.5 * (PHIG(k+1,j+1,i) + PHIG(k+1,j-1,i));
+                        diff1 = (rho[k  ][j+1][i  ] - rho[k  ][j-1][i  ]) * phi1;
+                        diff2 = (rho[k+1][j+1][i  ] - rho[k+1][j-1][i  ]) * phi2;
+                        drde  = (diff1 + diff2) * 0.25;
                         //drde = (rho[k  ][j+1][i] - rho[k  ][j-1][i] + rho[k+1][j+1][i] - rho[k+1][j-1][i]) * 0.25;
                     }
 

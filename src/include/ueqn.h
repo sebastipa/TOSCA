@@ -62,7 +62,6 @@ struct ueqn_
     Vec           bTheta;                           //!< buoyancy field at current time (used for AB2 buoyancy term extrapolation)
     Vec           bTheta_o;                         //!< buoyancy field at previous time (used for AB2 buoyancy term extrapolation)
     Vec           sourceU;                          //!< source term to drive Uref at Zref with periodic BCs
-    Vec           gCont;                            //!< gravity vector in cuvilinear coordinates
     Vec           Ucont, lUcont;                    //!< contravariant fluxes (contravariant velocity / J)
     Vec           Ucat, lUcat;                      //!< cartesian velocity
     Vec           Ucont_o;                          //!< contravariant fluxes at the previous time step (old solution, contains BCs)
