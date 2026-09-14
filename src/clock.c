@@ -11,6 +11,12 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
     PetscInt nDomains = domain[0].info.nDomains;
     flags_   *flags   = domain[0].access.flags;
 
+    // minimum distance to write time
+    PetscReal distanceToNextWrite = 1e10;
+
+    // initialize flow time step to huge
+    PetscReal flowDt = 1e10;
+
     // momentum info
     PetscInt  flag       = 0;
     PetscReal cfl        = 1e10;
@@ -28,6 +34,11 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
     // save old time step
     clock->dtOld = clock->dt;
 
+    // initialize frozen time step to zero
+    if(clock->it == 0)
+        clock->isFrozenTimeStep = 0;
+
+    // check if must write at this iteration
     for(PetscInt d=0; d<nDomains; d++)
     {
         acquisition_  *acquisition = domain->acquisition;
@@ -49,15 +60,13 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
             //timeStepInfo(domain[d].abl->precursor->domain, clock, dxByU_min, maxU, maxUCell);
         }
 
-        // try to guess a uniform predicted time step for the acquisition
-        PetscReal predictedDt;
-
         // output fields
         if(flags->isAdjustableTime)
         {
-            // time step due to the flow
+            // set time step due to flow constraint
             clock->dt = clock->cfl * dxByU_min;
             
+            // set time step due to volume fraction emptying/filling
             if(domain[d].flags.isAeqnActive)
             {
                 if(minVByA < clock->dt)
@@ -67,14 +76,13 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                 }
             }
 
-            PetscReal timeStart;
-            PetscReal timeInterval;
+            flowDt = PetscMin(clock->dt,flowDt);
 
-            timeStart    = clock->startTime;
-            timeInterval = domain[d].io->timeInterval;
+            PetscReal timeStart    = clock->startTime;
+            PetscReal timeInterval = domain[d].io->timeInterval;
 
             timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-            predictedDt  = currentDistanceToWriteTime(clock, timeStart, timeInterval);
+            distanceToNextWrite  = currentDistanceToWriteTime(clock, timeStart, timeInterval);
 
             // averaged fields
             if(domain[d].io->averaging)
@@ -83,8 +91,8 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                 timeInterval = domain[d].io->avgPrd;
 
                 timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
-            }
+                distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+            }   
 
             // phase averaged fields
             if(domain[d].io->phaseAveraging)
@@ -93,7 +101,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                 timeInterval = domain[d].io->phAvgPrd;
 
                 timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
             }
 
             // ke budgets
@@ -103,7 +111,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                 timeInterval = acquisition->keBudFields->avgPrd;
 
                 timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
             }
 
             if(domain[d].flags.isIBMActive)
@@ -116,7 +124,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                     timeInterval = ibm->timeInterval;
 
                     timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                    predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                    distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                 }
             }
 
@@ -128,7 +136,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                     timeInterval = domain[d].farm->timeInterval;
 
                     timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                    predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                    distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                 }
             }
 
@@ -142,7 +150,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                     timeInterval = domain[d].io->timeIntervalCatalyst;
 
                     timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                    predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                    distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                 }
                 #endif
             }
@@ -156,7 +164,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                     timeInterval = domain[0].acquisition->LM3->avgPrd;
 
                     timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                    predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                    distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                 }
 
                 // ABL perturbations
@@ -166,7 +174,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                     timeInterval = domain[0].acquisition->perturbABL->avgPrd;
 
                     timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                    predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                    distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                 }
 
                 // ABL averaging for background domain only
@@ -176,7 +184,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                     timeInterval = domain[0].acquisition->statisticsABL->avgPrd;
 
                     timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                    predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                    distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                 }
 
                 if(acquisition->isProbesActive)
@@ -189,7 +197,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                             timeInterval = acquisition->probes->rakes[r].timeInterval;
 
                             timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                            predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                            distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
 
                             if(acquisition->probes->allSameIO) break;
                         }
@@ -207,7 +215,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                             timeInterval = acquisition->iSections->timeInterval;
 
                             timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                            predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                            distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                         }
                     }
 
@@ -220,7 +228,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                             timeInterval = acquisition->jSections->timeInterval;
 
                             timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                            predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                            distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                         }
                     }
 
@@ -233,7 +241,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                             timeInterval = acquisition->kSections->timeInterval;
 
                             timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                            predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                            distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                         }
                     }
                 }
@@ -251,7 +259,7 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                         timeInterval = domain[d].abl->precursor->domain->acquisition->statisticsABL->avgPrd;
 
                         timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
-                        predictedDt  = gcd(predictedDt, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                        distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
                     }
                 }
                 */
@@ -260,14 +268,15 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
             // set time step as the gcd of all constraints
             if(clock->it == 0)
             {
+                PetscReal acquisitionDt = distanceToNextWrite;
                 // scale max uniform dt due to acquisition so that it complies the CFL
-                while(predictedDt / dxByU_min > clock->cfl)
+                while(acquisitionDt / dxByU_min > clock->cfl)
                 {
-                    predictedDt /= 2.0;
+                    acquisitionDt /= 2.0;
                 }
 
                 // save
-                clock->acquisitionDt = predictedDt;
+                clock->acquisitionDt = acquisitionDt;
             }
 
             // check if must limit dt due to ALM rotation
@@ -326,81 +335,99 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
         else
         {
             if(clock->it>clock->itStart) clock->cfl =  clock->dt / dxByU_min;
-
-            // added by Arjun for fixed time step as a last control
-            /*
-            if(clock->cfl > 1.0)
-            {
-                clock->dt = clock->dt/2.0;
-            }
-            */
         }
     }
 
-    // prevent time step from increasing too fast
+    // peroform adjustment
     if(flags->isAdjustableTime)
     {
-        if(clock->dt > 1.2 * clock->dtOld)
+        // set write time
+        clock->timeWrite = clock->time + distanceToNextWrite;
+
+        // limit time step increase
+        if(clock->dt > 1.1 * clock->dtOld)
+            clock->dt = 1.1 * clock->dtOld;
+
+        // freeze time step if about to write
+        if
+        (
+            clock->isFrozenTimeStep == 0 &&
+            distanceToNextWrite <= 10.0 * flowDt
+        )
         {
-            clock->dt    = 1.2 * clock->dtOld;
+            clock->isFrozenTimeStep = 1;
+            clock->dtFrozen         = distanceToNextWrite / 10.0;
+        }
+
+        // see if must apply frozen time step
+        if(clock->isFrozenTimeStep)
+        {
+            clock->dt = clock->dtFrozen;
+
+            // if flow accelerated too much divide by half so will still hit write time
+            if(clock->dt / dxByU_min > clock->cfl)
+            {
+                clock->dtFrozen = clock->dtFrozen / 2.0;
+                clock->dt = clock->dtFrozen;
+            }
         }
     }
 
-    // avoid too small time step (will not write, have to fix this)
-    if (clock->dt < 1e-10)
-    {
-        clock->dt = clock->startDt;
-    }
+    // compute CFL
+    cfl = clock->dt / dxByU_min;
 
-    // discard all previous changes if time step is fixed as acquistion gcd
-    if(flags->isAdjustableTime == 2)
-    {
-        if(clock->acquisitionDt / dxByU_min > 1.0)
-        {
-            clock->acquisitionDt /= 2.0;
-        }
-
-        clock->dt = clock->acquisitionDt;
-    }
-
-    // make sure to hit last time
+    // make sure to hit last time step
     if(clock->time + clock->dt > clock->endTime)
     {
         clock->dt = clock->endTime - clock->time;
     }
 
+    // update simulation time
     if(flags->isAdjustableTime)
     {
         clock->time = clock->time + clock->dt;
+
+        // unfreeze the timestep if writes in this step
+        if
+        (
+            fabs(clock->time - clock->timeWrite) < 1e-10 ||
+            distanceToNextWrite > 10.0 * flowDt  
+        )
+        {
+            clock->isFrozenTimeStep = 0;
+        }
     }
     else 
     {
-        //to exit when reaching end time 
-        if(clock->time + clock->dtOld > clock->endTime)                  // makes sure that clock time is actually larger than end time and not equal
+        // make sure to exit when reaching end time 
+        if(clock->time + clock->dtOld > clock->endTime)
         {
             clock->time = clock->time + clock->dt;
         }
         else 
         {
-            // this ensures there is no floating point addition error
-            clock->time = clock->startTime + (clock->it) * clock->dtOld  + clock->dt;     /////keep old timestep for timecalculation
+            // make sure there is no floating point addition error
+            clock->time = clock->startTime + (clock->it) * clock->dtOld  + clock->dt;     
         }
     }
-    
-    cfl = clock->dt / dxByU_min;
 
-    PetscPrintf(PETSC_COMM_WORLD, "\n\nTime: %lf\n\n", clock->time);
+    PetscPrintf(PETSC_COMM_WORLD, "\n====================================================================================================================================\n\n");
+
+    PetscPrintf(PETSC_COMM_WORLD, "Time: %lf\n\n", clock->time);
 
     if(clock->it==clock->itStart)
     {
-        PetscPrintf(PETSC_COMM_WORLD, "Iteration = %ld, CFL = %lf, uMax = %.6f, dt = %.6f, dtMaxCFL = %.6f, adjust due to write flag: %ld\n", clock->it, cfl, maxU, clock->dt, dxByU_min, flag);
+        PetscPrintf(PETSC_COMM_WORLD, "Iteration = %ld, CFL = %lf, uMax = %.6f, dt = %.6f, dtMaxCFL = %.6f\n", clock->it, cfl, maxU, clock->dt, dxByU_min);
     }
     else
     {
-        PetscPrintf(PETSC_COMM_WORLD, "Iteration = %ld, CFL = %lf, uMax = %.6f (i,j,k = %ld, %ld, %ld), dt = %.6f, dtMaxCFL = %.6f, adjust due to write flag: %ld\n", clock->it, cfl, maxU, maxUCell.i, maxUCell.j, maxUCell.k, clock->dt, dxByU_min, flag);
         if(multiphaseAdjusted)
         {
-            PetscPrintf(PETSC_COMM_WORLD, "                 alpha restricting: alpha dt = %.6f max divAlpha at i,j,k = %ld, %ld, %ld\n", minVByA, maxDivACell.i, maxDivACell.j, maxDivACell.k);
+            PetscPrintf(PETSC_COMM_WORLD, "Iteration = %ld, CFL = %lf, uMax = %.6f (i,j,k = %ld, %ld, %ld), dt = %.6f, dtMaxCFL = %.6f, dtMaxVolFrac = %.6f, dtFrozen = %ld\n", clock->it, cfl, maxU, maxUCell.i, maxUCell.j, maxUCell.k, clock->dt, dxByU_min, minVByA, clock->isFrozenTimeStep);
+        }
+        else
+        {
+            PetscPrintf(PETSC_COMM_WORLD, "Iteration = %ld, CFL = %lf, uMax = %.6f (i,j,k = %ld, %ld, %ld), dt = %.6f, dtMaxCFL = %.6f, dtFrozen = %ld\n", clock->it, cfl, maxU, maxUCell.i, maxUCell.j, maxUCell.k, clock->dt, dxByU_min, clock->isFrozenTimeStep);
         }
     }
 

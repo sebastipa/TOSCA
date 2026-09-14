@@ -13,8 +13,15 @@
 
 inline PetscReal currentDistanceToWriteTime(clock_ *clock, PetscReal timeStart, PetscReal timeInterval)
 {
-    PetscReal currentAcquistionPeriodFraction = ((clock->time - timeStart) / timeInterval - std::floor((clock->time - timeStart) / timeInterval + 1e-10));
-    return((1.0-currentAcquistionPeriodFraction)*timeInterval);
+    PetscReal distanceToNextWrite;
+    
+    {
+        PetscReal currentAcquistionPeriodFraction = ((clock->time - timeStart) / timeInterval - std::floor((clock->time - timeStart) / timeInterval + 1e-10));
+    
+        distanceToNextWrite = (1.0-currentAcquistionPeriodFraction)*timeInterval;
+    }
+
+    return distanceToNextWrite;
 }
 
 inline void timeStepSet(clock_ *clock, PetscReal timeStart, PetscReal timeInterval, PetscReal dByU, PetscInt &flag, PetscReal &cfl)
@@ -4454,22 +4461,22 @@ inline void resetFacePeriodicFluxesVector(mesh_ *mesh, Vec V, Vec lV, const char
                     PetscInt flag=0, a=i, b=j, c=k;
 
                     if(mesh->i_periodic && i==0) a=mx-2, flag=1;
-                    //else if(i_periodic && i==mx-1) a=1, flag=1;
+                    //else if(mesh->i_periodic && i==mx-2) a=0, flag=1;
 
                     if(mesh->j_periodic && j==0) b=my-2, flag=1;
-                    //else if(j_periodic && j==my-1) b=1, flag=1;
+                    //else if(mesh->j_periodic && j==my-2) b=0, flag=1;
 
                     if(mesh->k_periodic && k==0) c=mz-2, flag=1;
-                    //else if(k_periodic && k==mz-1) c=1, flag=1;
+                    //else if(mesh->k_periodic && k==mz-2) c=0, flag=1;
 
                     if(mesh->ii_periodic && i==0) a=-2, flag=1;
-                    //else if(ii_periodic && i==mx-1) a=mx+1, flag=1;
+                    //else if(mesh->ii_periodic && i==mx-2) a=mx+1, flag=1;
 
                     if(mesh->jj_periodic && j==0) b=-2, flag=1;
-                    //else if(jj_periodic && j==my-1) b=my+1, flag=1;
+                    //else if(mesh->jj_periodic && j==my-2) b=my+1, flag=1;
 
                     if(mesh->kk_periodic && k==0) c=-2, flag=1;
-                    //else if(kk_periodic && k==mz-1) c=mz+1, flag=1;
+                    //else if(mesh->kk_periodic && k==mz-2) c=mz+1, flag=1;
 
                     if(flag)
                     {

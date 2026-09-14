@@ -19,6 +19,10 @@ struct clock_
     PetscReal        dxMin;                     //!< min cell side size
     PetscReal        acquisitionDt;             //!< uniform dt due to acquistion if applied from the start
 
+    PetscInt         isFrozenTimeStep; 
+    PetscReal        dtFrozen;         
+    PetscReal        timeWrite;
+
     PetscInt         it;                        //!< current iteration value
     PetscInt         itStart;                   //!< start iteration value (zero)
 
