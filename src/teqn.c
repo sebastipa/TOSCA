@@ -34,10 +34,6 @@ PetscErrorCode InitializeTEqn(teqn_ *teqn)
         // input file
         PetscOptionsInsertFile(mesh->MESH_COMM, PETSC_NULL, "control.dat", PETSC_TRUE);
 
-        // initialize p-tilde formulation of momentum equation
-        teqn->pTildeFormulation = 0;
-        PetscOptionsGetInt(PETSC_NULL, PETSC_NULL,  "-pTildeBuoyancy", &(teqn->pTildeFormulation),   PETSC_NULL);
-
         VecDuplicate(mesh->Nvert, &(teqn->TmprtTmp));    VecSet(teqn->TmprtTmp, 0.0);
         VecDuplicate(mesh->Nvert, &(teqn->Tmprt));       VecSet(teqn->Tmprt,    0.0);
         VecDuplicate(mesh->Nvert, &(teqn->Tmprt_o));     VecSet(teqn->Tmprt_o,  0.0);
@@ -50,12 +46,8 @@ PetscErrorCode InitializeTEqn(teqn_ *teqn)
         VecDuplicate(mesh->lCent, &(teqn->lViscT));      VecSet(teqn->lViscT,   0.0);
         VecDuplicate(mesh->Nvert, &(teqn->sourceT));     VecSet(teqn->sourceT,  0.0);
 
-        if(teqn->pTildeFormulation)
-        {
-            VecDuplicate(mesh->lAj,   &(teqn->lRhoK));        VecSet(teqn->lRhoK,   0.0);
-            VecDuplicate(mesh->Cent,  &(teqn->ghGradRhok));   VecSet(teqn->ghGradRhok,   0.0);
-            VecDuplicate(mesh->Cent,  &(teqn->ghGradRhok_o)); VecSet(teqn->ghGradRhok_o, 0.0);
-        }
+        VecDuplicate(mesh->lAj,   &(teqn->lRhoK));        VecSet(teqn->lRhoK,   0.0);
+        VecDuplicate(mesh->lCent,  &(teqn->lGradRhoK));  VecSet(teqn->lGradRhoK,   0.0);
 
         if(flags->isIBMActive)
         {
@@ -280,21 +272,22 @@ PetscErrorCode SolveTEqn(teqn_ *teqn)
 
 PetscErrorCode ghGradRhoK(teqn_ *teqn)
 {
-    mesh_         *mesh = teqn->access->mesh;
-    ueqn_         *ueqn = teqn->access->ueqn;
-    DM            da    = mesh->da, fda = mesh->fda;
-    DMDALocalInfo info  = mesh->info;
-    PetscInt      xs    = info.xs, xe = info.xs + info.xm;
-    PetscInt      ys    = info.ys, ye = info.ys + info.ym;
-    PetscInt      zs    = info.zs, ze = info.zs + info.zm;
-    PetscInt      mx    = info.mx, my = info.my, mz = info.mz;
+    mesh_         *mesh  = teqn->access->mesh;
+    clock_        *clock = teqn->access->clock;
+    ueqn_         *ueqn  = teqn->access->ueqn;
+    DM            da     = mesh->da, fda = mesh->fda;
+    DMDALocalInfo info   = mesh->info;
+    PetscInt      xs     = info.xs, xe = info.xs + info.xm;
+    PetscInt      ys     = info.ys, ye = info.ys + info.ym;
+    PetscInt      zs     = info.zs, ze = info.zs + info.zm;
+    PetscInt      mx     = info.mx, my = info.my, mz = info.mz;
 
     Cmpnts        ***icsi, ***ieta, ***izet,
                   ***jcsi, ***jeta, ***jzet,
                   ***kcsi, ***keta, ***kzet,
                   ***coor, ***db, ***cent;
 
-    PetscReal     ***tmprt, ***rhok, ***nvert, ***meshTag;
+    PetscReal     ***tmprt, ***tmprt_o, ***rhok, ***nvert, ***meshTag;
 
     PetscReal     ***iaj, ***jaj, ***kaj;
 
@@ -318,6 +311,8 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
     else
         tRef = teqn->access->constants->tRef;
 
+    VecSet(teqn->lGradRhoK, 0.0);
+
     DMDAVecGetArray(fda, mesh->lICsi, &icsi);
     DMDAVecGetArray(fda, mesh->lIEta, &ieta);
     DMDAVecGetArray(fda, mesh->lIZet, &izet);
@@ -334,10 +329,15 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
     DMDAVecGetArray(da,  mesh->lKAj,  &kaj);
     DMDAVecGetArray(fda, mesh->lCent, &cent);
 
-    DMDAVecGetArray(da,  teqn->lTmprt, &tmprt);
-    DMDAVecGetArray(fda, teqn->ghGradRhok,&db);
+    DMDAVecGetArray(da,  teqn->Tmprt, &tmprt);
+    DMDAVecGetArray(da,  teqn->Tmprt_o, &tmprt_o);
+    DMDAVecGetArray(fda, teqn->lGradRhoK,&db);
 
     DMDAVecGetArray(da, teqn->lRhoK,  &rhok);
+
+    PetscInt periodic_i = mesh->i_periodic + mesh->ii_periodic,
+             periodic_j = mesh->j_periodic + mesh->jj_periodic,
+             periodic_k = mesh->k_periodic + mesh->kk_periodic;
 
     // create the field ghrhok = (rhok/rho)
     for (k=zs; k<ze; k++)
@@ -346,18 +346,18 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
         {
             for (i=xs; i<xe; i++)
             {
+                PetscReal t = 3.0/2.0 * tmprt[k][j][i] - 0.5 * tmprt_o[k][j][i];
+                
                 rhok[k][j][i]
                 =
-                (tRef - tmprt[k][j][i]) / tRef;
+                (t - tRef) / tRef;
             }
         }
     }
 
     DMDAVecRestoreArray(da, teqn->lRhoK,  &rhok);
-
     DMLocalToLocalBegin(da, teqn->lRhoK, INSERT_VALUES, teqn->lRhoK);
     DMLocalToLocalEnd(da, teqn->lRhoK, INSERT_VALUES, teqn->lRhoK);
-
     DMDAVecGetArray(da, teqn->lRhoK,  &rhok);
 
     for (k=zs; k<lze; k++)
@@ -366,17 +366,11 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
         {
             for (i=xs; i<lxe; i++)
             {
-                PetscReal g11_i = (icsi[k][j][i].x * icsi[k][j][i].x + icsi[k][j][i].y * icsi[k][j][i].y + icsi[k][j][i].z * icsi[k][j][i].z);
-                PetscReal g12_i = (ieta[k][j][i].x * icsi[k][j][i].x + ieta[k][j][i].y * icsi[k][j][i].y + ieta[k][j][i].z * icsi[k][j][i].z);
-                PetscReal g13_i = (izet[k][j][i].x * icsi[k][j][i].x + izet[k][j][i].y * icsi[k][j][i].y + izet[k][j][i].z * icsi[k][j][i].z);
-                PetscReal g21_j = (jcsi[k][j][i].x * jeta[k][j][i].x + jcsi[k][j][i].y * jeta[k][j][i].y + jcsi[k][j][i].z * jeta[k][j][i].z);
-                PetscReal g22_j = (jeta[k][j][i].x * jeta[k][j][i].x + jeta[k][j][i].y * jeta[k][j][i].y + jeta[k][j][i].z * jeta[k][j][i].z);
-                PetscReal g23_j = (jzet[k][j][i].x * jeta[k][j][i].x + jzet[k][j][i].y * jeta[k][j][i].y + jzet[k][j][i].z * jeta[k][j][i].z);
-                PetscReal g31_k = (kcsi[k][j][i].x * kzet[k][j][i].x + kcsi[k][j][i].y * kzet[k][j][i].y + kcsi[k][j][i].z * kzet[k][j][i].z);
-                PetscReal g32_k = (keta[k][j][i].x * kzet[k][j][i].x + keta[k][j][i].y * kzet[k][j][i].y + keta[k][j][i].z * kzet[k][j][i].z);
-                PetscReal g33_k = (kzet[k][j][i].x * kzet[k][j][i].x + kzet[k][j][i].y * kzet[k][j][i].y + kzet[k][j][i].z * kzet[k][j][i].z);
+                PetscInt isValidIFace = isFluidIFace(k, j, i, i+1, nvert) && !isZeroedIFace(k, j, i, i+1, meshTag);
+                PetscInt isValidJFace = isFluidJFace(k, j, i, j+1, nvert) && !isZeroedJFace(k, j, i, j+1, meshTag);
+                PetscInt isValidKFace = isFluidKFace(k, j, i, k+1, nvert) && !isZeroedKFace(k, j, i, k+1, meshTag);
 
-                if(j > 0 && k > 0)
+                if(j > 0 && k > 0 && isValidIFace)
                 {
                     // density gradient in the i-direction
                     drdc = (rhok[k][j][i+1] - rhok[k][j][i]) * 0.5 * (PHIG(k,j,i+1) + PHIG(k,j,i));   
@@ -384,7 +378,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     if
                     (
                         // j-right boundary -> use upwind only at the corner faces
-                        (j==my-2 && i==mx-2) || isOversetIFace(k, j+1, i, i+1, meshTag)
+                        (j==my-2) || isIBMIFace(k, j+1, i, i+1, nvert) || isOversetIFace(k, j+1, i, i+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
@@ -396,7 +390,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     else if
                     (
                         // j-left boundary -> use upwind  only at the corner faces
-                        (j == 1 && i == mx-2) || isOversetIFace(k, j-1, i, i+1, meshTag)
+                        (j == 1) || isIBMIFace(k, j-1, i, i+1, nvert) || isOversetIFace(k, j-1, i, i+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
@@ -419,7 +413,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     if
                     (
                         // k-right boundary -> use upwind  only at the corner faces
-                        (k == mz-2 && i==mx-2) || isOversetIFace(k+1, j, i, i+1, meshTag)
+                        (k == mz-2) || isIBMIFace(k+1, j, i, i+1, nvert) || isOversetIFace(k+1, j, i, i+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
@@ -432,7 +426,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     else if
                     (
                         // k-left boundary  -> use upwind  only at the corner faces
-                        (k == 1 && i==mx-2) || isOversetIFace(k-1, j, i, i+1, meshTag)
+                        (k == 1) || isIBMIFace(k-1, j, i, i+1, nvert) || isOversetIFace(k-1, j, i, i+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
@@ -452,16 +446,23 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                         //drdz = (rhok[k+1][j][i] - rhok[k-1][j][i] + rhok[k+1][j][i+1] - rhok[k-1][j][i+1]) * 0.25;
                     }  
 
-                    db[k][j][i].x = (drdc * g11_i + drde *  g12_i + drdz * g13_i) * iaj[k][j][i];
+                    if((i > 0 && i < mx-2 ) || periodic_i)
+                    {
+                        PetscReal g11_i = (icsi[k][j][i].x * icsi[k][j][i].x + icsi[k][j][i].y * icsi[k][j][i].y + icsi[k][j][i].z * icsi[k][j][i].z);
+                        PetscReal g12_i = (ieta[k][j][i].x * icsi[k][j][i].x + ieta[k][j][i].y * icsi[k][j][i].y + ieta[k][j][i].z * icsi[k][j][i].z);
+                        PetscReal g13_i = (izet[k][j][i].x * icsi[k][j][i].x + izet[k][j][i].y * icsi[k][j][i].y + izet[k][j][i].z * icsi[k][j][i].z);
+
+                        db[k][j][i].x = (drdc * g11_i + drde *  g12_i + drdz * g13_i) * iaj[k][j][i];
+                    }
                 }
 
-                if(i > 0 && k > 0)
+                if(i > 0 && k > 0 && isValidJFace)
                 {
                     // pressure gradient in the j-direction
                     if
                     (
                         // i-right boundary -> use upwind  only at the corner faces
-                        (i == mx-2 && j==my-2) || isOversetJFace(k, j, i+1, j+1, meshTag)
+                        (i == mx-2) || isIBMJFace(k, j, i+1, j+1, nvert) || isOversetJFace(k, j, i+1, j+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
@@ -474,7 +475,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     else if
                     (
                         // i-left boundary -> use upwind  only at the corner faces
-                        (i == 1 && j==my-2) || isOversetJFace(k, j, i-1, j+1, meshTag)
+                        (i == 1) || isIBMJFace(k, j, i-1, j+1, nvert) || isOversetJFace(k, j, i-1, j+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i));
@@ -499,7 +500,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     if
                     (
                         // k-right boundary -> use upwind  only at the corner faces
-                        (k == mz-2 && j== my-2) || isOversetJFace(k+1, j, i, j+1, meshTag)
+                        (k == mz-2) || isIBMJFace(k+1, j, i, j+1, nvert) || isOversetJFace(k+1, j, i, j+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
@@ -512,7 +513,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     else if
                     (
                         // k-left boundary -> use upwind  only at the corner faces
-                        (k == 1 && j== my-2) || isOversetJFace(k-1, j, i, j+1, meshTag)
+                        (k == 1) || isIBMJFace(k-1, j, i, j+1, nvert) || isOversetJFace(k-1, j, i, j+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
@@ -532,16 +533,23 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                         //drdz = (rhok[k+1][j  ][i] - rhok[k-1][j  ][i] + rhok[k+1][j+1][i] - rhok[k-1][j+1][i]) * 0.25;
                     }
 
-                    db[k][j][i].y = (drdc * g21_j + drde * g22_j + drdz * g23_j) * jaj[k][j][i];
+                    if((j > 0 && j < my-2) || periodic_j)
+                    {
+                        PetscReal g21_j = (jcsi[k][j][i].x * jeta[k][j][i].x + jcsi[k][j][i].y * jeta[k][j][i].y + jcsi[k][j][i].z * jeta[k][j][i].z);
+                        PetscReal g22_j = (jeta[k][j][i].x * jeta[k][j][i].x + jeta[k][j][i].y * jeta[k][j][i].y + jeta[k][j][i].z * jeta[k][j][i].z);
+                        PetscReal g23_j = (jzet[k][j][i].x * jeta[k][j][i].x + jzet[k][j][i].y * jeta[k][j][i].y + jzet[k][j][i].z * jeta[k][j][i].z);
+
+                        db[k][j][i].y = (drdc * g21_j + drde * g22_j + drdz * g23_j) * jaj[k][j][i];
+                    }
                 }
 
                 // pressure gradient in the k-direction
-                if(i > 0 && j > 0)
+                if(i > 0 && j > 0 && isValidKFace)
                 {
                     if
                     (
                         // i-right boundary -> use upwind  only at the corner faces
-                        (i == mx - 2 && k==mz-2) || isOversetKFace(k, j, i+1, k+1, meshTag)
+                        (i == mx-2) || isIBMKFace(k, j, i+1, k+1, nvert) || isOversetKFace(k, j, i+1, k+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
@@ -554,7 +562,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     else if
                     (
                         // i-left boundary -> use upwind  only at the corner faces
-                        (i == 1 && k == mz - 2) || isOversetKFace(k, j, i-1, k+1, meshTag)
+                        (i == 1) || isIBMKFace(k, j, i-1, k+1, nvert) || isOversetKFace(k, j, i-1, k+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i+1));
@@ -577,7 +585,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     if
                     (
                         // j-right boundary -> use upwind  only at the corner faces
-                        (j == my - 2 && k==mz-2) || isOversetKFace(k, j+1, i, k+1, meshTag)
+                        (j == my-2) || isIBMKFace(k, j+1, i, k+1, nvert) || isOversetKFace(k, j+1, i, k+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
@@ -590,7 +598,7 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
                     else if
                     (
                         // j-left boundary -> use upwind  only at the corner faces
-                        (j == 1 && k==mz-2)  || isOversetKFace(k, j-1, i, k+1, meshTag)
+                        (j == 1) || isIBMKFace(k, j-1, i, k+1, nvert) || isOversetKFace(k, j-1, i, k+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
@@ -612,7 +620,14 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
 
                     drdz = (rhok[k+1][j][i] - rhok[k][j][i]) * 0.5 * (PHIG(k+1,j,i) + PHIG(k,j,i));
 
-                    db[k][j][i].z = (drdc * g31_k + drde * g32_k + drdz * g33_k) * kaj[k][j][i];
+                    if((k > 0 && k < mz-2) || periodic_k)
+                    {
+                        PetscReal g31_k = (kcsi[k][j][i].x * kzet[k][j][i].x + kcsi[k][j][i].y * kzet[k][j][i].y + kcsi[k][j][i].z * kzet[k][j][i].z);
+                        PetscReal g32_k = (keta[k][j][i].x * kzet[k][j][i].x + keta[k][j][i].y * kzet[k][j][i].y + keta[k][j][i].z * kzet[k][j][i].z);
+                        PetscReal g33_k = (kzet[k][j][i].x * kzet[k][j][i].x + kzet[k][j][i].y * kzet[k][j][i].y + kzet[k][j][i].z * kzet[k][j][i].z);
+
+                        db[k][j][i].z = (drdc * g31_k + drde * g32_k + drdz * g33_k) * kaj[k][j][i];
+                    }
                 }
             }
         }
@@ -636,8 +651,12 @@ PetscErrorCode ghGradRhoK(teqn_ *teqn)
     DMDAVecRestoreArray(da,  mesh->lKAj,  &kaj);
     DMDAVecRestoreArray(fda, mesh->lCent, &cent);
 
-    DMDAVecRestoreArray(da,  teqn->lTmprt,      &tmprt);
-    DMDAVecRestoreArray(fda, teqn->ghGradRhok,  &db);
+    DMDAVecRestoreArray(da,  teqn->Tmprt,      &tmprt);
+    DMDAVecRestoreArray(da,  teqn->Tmprt_o,    &tmprt_o);
+    DMDAVecRestoreArray(fda, teqn->lGradRhoK,  &db);
+
+    DMLocalToLocalBegin(mesh->fda, teqn->lGradRhoK, INSERT_VALUES, teqn->lGradRhoK);
+    DMLocalToLocalEnd  (mesh->fda, teqn->lGradRhoK, INSERT_VALUES, teqn->lGradRhoK);
 
     return(0);
 

@@ -36,7 +36,7 @@ struct aeqn_
     Vec           lRplusA;                    //!< per-cell R_plus  (max allowable incoming correction fraction)
     Vec           lRminusA;                   //!< per-cell R_minus (max allowable outgoing correction fraction)
 
-    Vec           dRho;                       //!< density gradient (for multiphase flows)
+    Vec           lGradRho;                       //!< density gradient (for multiphase flows)
     Vec           lRho;                       //!< density at cell centers (for multiphase flows)
     Vec           lRhoFace;                   //!< density at faces (for multiphase flows)
     Vec           lRhoFace_o;                 //!< density at faces at previous time step (for multiphase flows)

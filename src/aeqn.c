@@ -42,7 +42,7 @@ PetscErrorCode InitializeAEqn(aeqn_ *aeqn)
         
         // density fields
         VecDuplicate(mesh->lAj,   &(aeqn->lRho));        VecSet(aeqn->lRho,      0.0);
-        VecDuplicate(mesh->Cent,  &(aeqn->dRho));        VecSet(aeqn->dRho,      0.0);
+        VecDuplicate(mesh->lCent, &(aeqn->lGradRho));    VecSet(aeqn->lGradRho,      0.0);
         VecDuplicate(mesh->lCent, &(aeqn->lRhoFace));    VecSet(aeqn->lRhoFace,  0.0);
         VecDuplicate(mesh->lCent, &(aeqn->lRhoFace_o));  VecSet(aeqn->lRhoFace_o,0.0);
         VecDuplicate(mesh->lCent, &(aeqn->lRhoFaceStage));VecSet(aeqn->lRhoFaceStage,  0.0);
@@ -302,7 +302,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
     Cmpnts        ***icsi, ***ieta, ***izet,
                   ***jcsi, ***jeta, ***jzet,
                   ***kcsi, ***keta, ***kzet,
-                  ***drho, ***cent;
+                  ***drho, ***cent, ***rhoFace;
 
     PetscReal     ***rho, ***nvert, ***meshTag;
     PetscReal     ***iaj, ***jaj, ***kaj;
@@ -321,7 +321,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
     Cmpnts        vertical = nUnit(nScale(-1.0, gravity));
     PetscReal     Href     = aeqn->access->constants->Href;
 
-    VecSet(aeqn->dRho, 0.0);
+    VecSet(aeqn->lGradRho, 0.0);
 
     DMDAVecGetArray(fda, mesh->lICsi, &icsi);
     DMDAVecGetArray(fda, mesh->lIEta, &ieta);
@@ -339,8 +339,14 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
     DMDAVecGetArray(da,  mesh->lKAj,  &kaj);
     DMDAVecGetArray(fda, mesh->lCent, &cent);
 
-    DMDAVecGetArray(fda, aeqn->dRho, &drho);
+    DMDAVecGetArray(fda, aeqn->lGradRho, &drho);
     DMDAVecGetArray(da,  aeqn->lRho, &rho);
+
+    DMDAVecGetArray(fda,  aeqn->lRhoFace, &rhoFace);
+
+    PetscInt periodic_i = mesh->i_periodic + mesh->ii_periodic,
+             periodic_j = mesh->j_periodic + mesh->jj_periodic,
+             periodic_k = mesh->k_periodic + mesh->kk_periodic;
 
     for (k=zs; k<lze; k++)
     {
@@ -348,17 +354,11 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
         {
             for (i=xs; i<lxe; i++)
             {
-                PetscReal g11_i = (icsi[k][j][i].x * icsi[k][j][i].x + icsi[k][j][i].y * icsi[k][j][i].y + icsi[k][j][i].z * icsi[k][j][i].z);
-                PetscReal g12_i = (ieta[k][j][i].x * icsi[k][j][i].x + ieta[k][j][i].y * icsi[k][j][i].y + ieta[k][j][i].z * icsi[k][j][i].z);
-                PetscReal g13_i = (izet[k][j][i].x * icsi[k][j][i].x + izet[k][j][i].y * icsi[k][j][i].y + izet[k][j][i].z * icsi[k][j][i].z);
-                PetscReal g21_j = (jcsi[k][j][i].x * jeta[k][j][i].x + jcsi[k][j][i].y * jeta[k][j][i].y + jcsi[k][j][i].z * jeta[k][j][i].z);
-                PetscReal g22_j = (jeta[k][j][i].x * jeta[k][j][i].x + jeta[k][j][i].y * jeta[k][j][i].y + jeta[k][j][i].z * jeta[k][j][i].z);
-                PetscReal g23_j = (jzet[k][j][i].x * jeta[k][j][i].x + jzet[k][j][i].y * jeta[k][j][i].y + jzet[k][j][i].z * jeta[k][j][i].z);
-                PetscReal g31_k = (kcsi[k][j][i].x * kzet[k][j][i].x + kcsi[k][j][i].y * kzet[k][j][i].y + kcsi[k][j][i].z * kzet[k][j][i].z);
-                PetscReal g32_k = (keta[k][j][i].x * kzet[k][j][i].x + keta[k][j][i].y * kzet[k][j][i].y + keta[k][j][i].z * kzet[k][j][i].z);
-                PetscReal g33_k = (kzet[k][j][i].x * kzet[k][j][i].x + kzet[k][j][i].y * kzet[k][j][i].y + kzet[k][j][i].z * kzet[k][j][i].z);
+                PetscInt isValidIFace = isFluidIFace(k, j, i, i+1, nvert) && !isZeroedIFace(k, j, i, i+1, meshTag);
+                PetscInt isValidJFace = isFluidJFace(k, j, i, j+1, nvert) && !isZeroedJFace(k, j, i, j+1, meshTag);
+                PetscInt isValidKFace = isFluidKFace(k, j, i, k+1, nvert) && !isZeroedKFace(k, j, i, k+1, meshTag);
 
-                if(j > 0 && k > 0)
+                if(j > 0 && k > 0 && isValidIFace)
                 {
                     // density gradient in the i-direction
                     drdc = (rho[k][j][i+1] - rho[k][j][i]) * 0.5 * (PHIG(k,j,i+1) + PHIG(k,j,i));   
@@ -366,7 +366,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     if
                     (
                         // j-right boundary -> use upwind only at the corner faces
-                        (j==my-2 && i==mx-2) || isOversetIFace(k, j+1, i, i+1, meshTag)
+                        (j==my-2) || isIBMIFace(k, j+1, i, i+1, nvert) || isOversetIFace(k, j+1, i, i+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
@@ -378,7 +378,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     else if
                     (
                         // j-left boundary -> use upwind  only at the corner faces
-                        (j == 1 && i == mx-2) || isOversetIFace(k, j-1, i, i+1, meshTag)
+                        (j == 1) || isIBMIFace(k, j-1, i, i+1, nvert) || isOversetIFace(k, j-1, i, i+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
@@ -401,7 +401,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     if
                     (
                         // k-right boundary -> use upwind  only at the corner faces
-                        (k == mz-2 && i==mx-2) || isOversetIFace(k+1, j, i, i+1, meshTag)
+                        (k == mz-2) || isIBMIFace(k+1, j, i, i+1, nvert) || isOversetIFace(k+1, j, i, i+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
@@ -414,7 +414,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     else if
                     (
                         // k-left boundary  -> use upwind  only at the corner faces
-                        (k == 1 && i==mx-2) || isOversetIFace(k-1, j, i, i+1, meshTag)
+                        (k == 1) || isIBMIFace(k-1, j, i, i+1, nvert) || isOversetIFace(k-1, j, i, i+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
@@ -434,16 +434,23 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         //drdz = (rho[k+1][j][i] - rho[k-1][j][i] + rho[k+1][j][i+1] - rho[k-1][j][i+1]) * 0.25;
                     }  
 
-                    drho[k][j][i].x = (drdc * g11_i + drde *  g12_i + drdz * g13_i) * iaj[k][j][i];
+                    if((i > 0 && i < mx-2 ) || periodic_i)
+                    {
+                        PetscReal g11_i = (icsi[k][j][i].x * icsi[k][j][i].x + icsi[k][j][i].y * icsi[k][j][i].y + icsi[k][j][i].z * icsi[k][j][i].z);
+                        PetscReal g12_i = (ieta[k][j][i].x * icsi[k][j][i].x + ieta[k][j][i].y * icsi[k][j][i].y + ieta[k][j][i].z * icsi[k][j][i].z);
+                        PetscReal g13_i = (izet[k][j][i].x * icsi[k][j][i].x + izet[k][j][i].y * icsi[k][j][i].y + izet[k][j][i].z * icsi[k][j][i].z);
+
+                        drho[k][j][i].x =-1.0 * (drdc * g11_i + drde *  g12_i + drdz * g13_i) * iaj[k][j][i] / rhoFace[k][j][i].x;
+                    }
                 }
 
-                if(i > 0 && k > 0)
+                if(i > 0 && k > 0 && isValidJFace)
                 {
                     // pressure gradient in the j-direction
                     if
                     (
                         // i-right boundary -> use upwind  only at the corner faces
-                        (i == mx-2 && j==my-2) || isOversetJFace(k, j, i+1, j+1, meshTag)
+                        (i == mx-2) || isIBMJFace(k, j, i+1, j+1, nvert) || isOversetJFace(k, j, i+1, j+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
@@ -456,7 +463,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     else if
                     (
                         // i-left boundary -> use upwind  only at the corner faces
-                        (i == 1 && j==my-2) || isOversetJFace(k, j, i-1, j+1, meshTag)
+                        (i == 1)  || isIBMJFace(k, j, i-1, j+1, nvert) || isOversetJFace(k, j, i-1, j+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i+1)   + PHIG(k,j,i));
@@ -481,7 +488,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     if
                     (
                         // k-right boundary -> use upwind  only at the corner faces
-                        (k == mz-2 && j== my-2) || isOversetJFace(k+1, j, i, j+1, meshTag)
+                        (k == mz-2) || isIBMJFace(k+1, j, i, j+1, nvert) || isOversetJFace(k+1, j, i, j+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k-1,j,i));
@@ -494,7 +501,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     else if
                     (
                         // k-left boundary -> use upwind  only at the corner faces
-                        (k == 1 && j== my-2) || isOversetJFace(k-1, j, i, j+1, meshTag)
+                        (k == 1) || isIBMJFace(k-1, j, i, j+1, nvert) || isOversetJFace(k-1, j, i, j+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k+1,j,i));
@@ -514,16 +521,23 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                         //drdz = (rho[k+1][j  ][i] - rho[k-1][j  ][i] + rho[k+1][j+1][i] - rho[k-1][j+1][i]) * 0.25;
                     }
 
-                    drho[k][j][i].y = (drdc * g21_j + drde * g22_j + drdz * g23_j) * jaj[k][j][i];
+                    if((j > 0 && j < my-2) || periodic_j)
+                    {
+                        PetscReal g21_j = (jcsi[k][j][i].x * jeta[k][j][i].x + jcsi[k][j][i].y * jeta[k][j][i].y + jcsi[k][j][i].z * jeta[k][j][i].z);
+                        PetscReal g22_j = (jeta[k][j][i].x * jeta[k][j][i].x + jeta[k][j][i].y * jeta[k][j][i].y + jeta[k][j][i].z * jeta[k][j][i].z);
+                        PetscReal g23_j = (jzet[k][j][i].x * jeta[k][j][i].x + jzet[k][j][i].y * jeta[k][j][i].y + jzet[k][j][i].z * jeta[k][j][i].z);
+
+                        drho[k][j][i].y = -1.0 * (drdc * g21_j + drde * g22_j + drdz * g23_j) * jaj[k][j][i] / rhoFace[k][j][i].y;
+                    }
                 }
 
                 // pressure gradient in the k-direction
-                if(i > 0 && j > 0)
+                if(i > 0 && j > 0 && isValidKFace)
                 {
                     if
                     (
                         // i-right boundary -> use upwind  only at the corner faces
-                        (i == mx - 2 && k==mz-2) || isOversetKFace(k, j, i+1, k+1, meshTag)
+                        (i == mx - 2) || isIBMKFace(k, j, i+1, k+1, nvert) || isOversetKFace(k, j, i+1, k+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i-1));
@@ -536,7 +550,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     else if
                     (
                         // i-left boundary -> use upwind  only at the corner faces
-                        (i == 1 && k == mz - 2) || isOversetKFace(k, j, i-1, k+1, meshTag)
+                        (i == 1) || isIBMKFace(k, j, i-1, k+1, nvert) || isOversetKFace(k, j, i-1, k+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j,i+1));
@@ -559,7 +573,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     if
                     (
                         // j-right boundary -> use upwind  only at the corner faces
-                        (j == my - 2 && k==mz-2) || isOversetKFace(k, j+1, i, k+1, meshTag)
+                        (j == my - 2) || isIBMKFace(k, j+1, i, k+1, nvert) || isOversetKFace(k, j+1, i, k+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j-1,i));
@@ -572,7 +586,7 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
                     else if
                     (
                         // j-left boundary -> use upwind  only at the corner faces
-                        (j == 1 && k==mz-2)  || isOversetKFace(k, j-1, i, k+1, meshTag)
+                        (j == 1) || isIBMKFace(k, j-1, i, k+1, nvert)  || isOversetKFace(k, j-1, i, k+1, meshTag)
                     )
                     {
                         phi1  = 0.5 * (PHIG(k,j,i)   + PHIG(k,j+1,i));
@@ -594,7 +608,14 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
 
                     drdz = (rho[k+1][j][i] - rho[k][j][i]) * 0.5 * (PHIG(k+1,j,i) + PHIG(k,j,i));
 
-                    drho[k][j][i].z = (drdc * g31_k + drde * g32_k + drdz * g33_k) * kaj[k][j][i];
+                    if((k > 0 && k < mz-2) || periodic_k)
+                    {
+                        PetscReal g31_k = (kcsi[k][j][i].x * kzet[k][j][i].x + kcsi[k][j][i].y * kzet[k][j][i].y + kcsi[k][j][i].z * kzet[k][j][i].z);
+                        PetscReal g32_k = (keta[k][j][i].x * kzet[k][j][i].x + keta[k][j][i].y * kzet[k][j][i].y + keta[k][j][i].z * kzet[k][j][i].z);
+                        PetscReal g33_k = (kzet[k][j][i].x * kzet[k][j][i].x + kzet[k][j][i].y * kzet[k][j][i].y + kzet[k][j][i].z * kzet[k][j][i].z);
+                        
+                        drho[k][j][i].z = -1.0 * (drdc * g31_k + drde * g32_k + drdz * g33_k) * kaj[k][j][i]  / rhoFace[k][j][i].z;
+                    }
                 }
             }
         }
@@ -616,8 +637,13 @@ PetscErrorCode GradRho(aeqn_ *aeqn)
     DMDAVecRestoreArray(da,  mesh->lKAj,  &kaj);
     DMDAVecRestoreArray(fda, mesh->lCent, &cent);
 
-    DMDAVecRestoreArray(fda, aeqn->dRho, &drho);
+    DMDAVecRestoreArray(fda, aeqn->lGradRho, &drho);
     DMDAVecRestoreArray(da,  aeqn->lRho, &rho);
+
+    DMDAVecRestoreArray(fda,  aeqn->lRhoFace, &rhoFace);
+
+    DMLocalToLocalBegin(mesh->fda, aeqn->lGradRho, INSERT_VALUES, aeqn->lGradRho);
+    DMLocalToLocalEnd  (mesh->fda, aeqn->lGradRho, INSERT_VALUES, aeqn->lGradRho);
 
     return(0);
 }

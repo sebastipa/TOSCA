@@ -34,8 +34,7 @@ struct teqn_
     Vec           sourceT;                    //!< temperature sources
 
     Vec           lRhoK;                      //!< rhok / rho0 field
-    Vec           ghGradRhok;                 //!< buoyancy term for momentum equation (current step)
-    Vec           ghGradRhok_o;               //!< buoyancy term for momentum equation (previous step, for AB2)
+    Vec           lGradRhoK;                 //!< buoyancy term for momentum equation (current step)
 
     PetscReal     absExitTol;                 //!< absolute exit tolerance
     PetscReal     relExitTol;                 //!< relative exit tolerance
@@ -51,9 +50,6 @@ struct teqn_
     wallModel     *iRWM;                      //!< wall model on the i-right patch
     wallModel     *jLWM;                      //!< wall model on the j-left patch
     wallModel     *jRWM;                      //!< wall model on the j-right patch
-
-    // t equation flags
-    PetscInt      pTildeFormulation;          //!< buoyancy term is expressed as gradient in momentum
 
     // initial field
     word          initFieldType;
