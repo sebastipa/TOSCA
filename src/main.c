@@ -373,7 +373,17 @@ int main(int argc, char **argv)
         }
 
         // **** SYNC PRESSURE ACROSS DOMAINS ****
-        // SyncPressureAcrossDomains(domain);
+        if(flags.isOversetActive)
+        {
+            // temporarily disable overset for the outer domain to only query pressure BCs
+            domain[0].flags.isOversetActive = 0;
+            if(pressureHasNoDirichletBC(domain[0].mesh))
+            {
+                SyncPressureAcrossDomains(domain);
+            }
+            domain[0].flags.isOversetActive = 1;
+        }
+        
 
         // **** RUN DATA ACQUISITION ****
         {

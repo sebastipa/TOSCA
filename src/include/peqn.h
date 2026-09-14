@@ -53,6 +53,9 @@ struct peqn_
 
 #endif
 
+//! \brief Checks if the mesh has no Dirichlet boundary conditions
+PetscBool pressureHasNoDirichletBC(mesh_ *mesh);
+
 //! \brief Initializes Peqn environment
 PetscErrorCode InitializePEqn(peqn_ *peqn);
 

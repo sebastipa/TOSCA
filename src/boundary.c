@@ -4028,14 +4028,14 @@ PetscErrorCode UpdatePhiBCs(peqn_ *peqn)
                 {
                     if(i==0)
                     {
-                        if(mesh->boundaryP.iLeft == "oversetInterpolate") {}
-                        else if(mesh->boundaryP.iLeft=="dirichlet")  phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.iLeft == "oversetInterpolate") {flag=0;}
+                        else if(mesh->boundaryP.iLeft=="dirichlet")  phi[k][j][i] = 0.0, flag=0;
                         else                                    a=1, flag=1;
                     }
                     if(i==mx-1)
                     {
-                        if(mesh->boundaryP.iRight == "oversetInterpolate") {}
-                        else if(mesh->boundaryP.iRight=="dirichlet") phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.iRight == "oversetInterpolate") {flag=0;}
+                        else if(mesh->boundaryP.iRight=="dirichlet") phi[k][j][i] = 0.0, flag=0;
                         else                                    a=mx-2, flag=1;
                     }
                 }
@@ -4044,14 +4044,14 @@ PetscErrorCode UpdatePhiBCs(peqn_ *peqn)
                 {
                     if(j==0)
                     {
-                        if(mesh->boundaryP.jLeft == "oversetInterpolate") {}
-                        else if(mesh->boundaryP.jLeft=="dirichlet")  phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.jLeft == "oversetInterpolate") {flag=0;}
+                        else if(mesh->boundaryP.jLeft=="dirichlet")  phi[k][j][i] = 0.0, flag=0;
                         else                                    b=1, flag=1;
                     }
                     if(j==my-1)
                     {
-                        if(mesh->boundaryP.jRight == "oversetInterpolate") {}
-                        else if(mesh->boundaryP.jRight=="dirichlet") phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.jRight == "oversetInterpolate") {flag=0;}
+                        else if(mesh->boundaryP.jRight=="dirichlet") phi[k][j][i] = 0.0, flag=0;
                         else                                    b=my-2, flag=1;
                     }
                 }
@@ -4060,14 +4060,14 @@ PetscErrorCode UpdatePhiBCs(peqn_ *peqn)
                 {
                     if(k==0)
                     {
-                        if(mesh->boundaryP.kLeft == "oversetInterpolate") {}
-                        else if(mesh->boundaryP.kLeft=="dirichlet")  phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.kLeft == "oversetInterpolate") {flag=0;}
+                        else if(mesh->boundaryP.kLeft=="dirichlet")  phi[k][j][i] = 0.0, flag=0;
                         else                                    c=1, flag=1;
                     }
                     if(k==mz-1)
                     {
-                        if(mesh->boundaryP.kRight == "oversetInterpolate") {}
-                        else if(mesh->boundaryP.kRight=="dirichlet") phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.kRight == "oversetInterpolate") {flag=0;}
+                        else if(mesh->boundaryP.kRight=="dirichlet") phi[k][j][i] = 0.0, flag=0;
                         else                                    c=mz-2, flag=1;
                     }
                 }
