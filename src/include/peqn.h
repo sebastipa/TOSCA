@@ -134,6 +134,9 @@ PetscErrorCode SubtractAveragePETSc(peqn_ *peqn, Vec &B);
 //! \brief Correct IBM volume flux
 PetscErrorCode AdjustIBMFlux(peqn_ *peqn);
 
+//! \brief Correct OS volume flux
+PetscErrorCode AdjustOSFlux(peqn_ *peqn);
+
 //! \brief Update pressure and subtract average
 PetscErrorCode UpdatePressure(peqn_ *peqn);
 

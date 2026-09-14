@@ -35,12 +35,13 @@
 // true if no patch has a dirichlet pressure BC (pure Neumann/periodic domain): matrix has a constant null space
 PetscBool pressureHasNoDirichletBC(mesh_ *mesh)
 {
-    if(mesh->boundaryP.iLeft  == "dirichlet") return PETSC_FALSE;
-    if(mesh->boundaryP.iRight == "dirichlet") return PETSC_FALSE;
-    if(mesh->boundaryP.jLeft  == "dirichlet") return PETSC_FALSE;
-    if(mesh->boundaryP.jRight == "dirichlet") return PETSC_FALSE;
-    if(mesh->boundaryP.kLeft  == "dirichlet") return PETSC_FALSE;
-    if(mesh->boundaryP.kRight == "dirichlet") return PETSC_FALSE;
+    if(mesh->access->flags->isOversetActive) return PETSC_FALSE;
+    if(mesh->boundaryP.iLeft  == "dirichlet" || mesh->boundaryP.iLeft  == "oversetInterpolate") return PETSC_FALSE;
+    if(mesh->boundaryP.iRight == "dirichlet" || mesh->boundaryP.iRight == "oversetInterpolate") return PETSC_FALSE;
+    if(mesh->boundaryP.jLeft  == "dirichlet" || mesh->boundaryP.jLeft  == "oversetInterpolate") return PETSC_FALSE;
+    if(mesh->boundaryP.jRight == "dirichlet" || mesh->boundaryP.jRight == "oversetInterpolate") return PETSC_FALSE;
+    if(mesh->boundaryP.kLeft  == "dirichlet" || mesh->boundaryP.kLeft  == "oversetInterpolate") return PETSC_FALSE;
+    if(mesh->boundaryP.kRight == "dirichlet" || mesh->boundaryP.kRight == "oversetInterpolate") return PETSC_FALSE;
     return PETSC_TRUE;
 }
 
@@ -891,12 +892,12 @@ PetscErrorCode SetCoeffMatrix(peqn_ *peqn)
                 // get matrix row fr cell k,j,i
                 row = matID(i, j, k);
 
-                // set element to 1 for IBM and Overset cells (here RHS is zero so phi is also zero - corretion is identically zero)
+                // set element to 1 for IBM and Overset cells (here RHS is zero/interpolated phi value)
                 // same with no dirichlet BCs as the matrix is singular so we manually pin one row
                 if
                 (
                     isIBMCell(k, j, i, nvert) || isOversetCell(k, j, i, meshTag) || 
-                    (i==mx-2 && j==my-2 && k==mz-2 && pressureHasNoDirichletBC(mesh))
+                    (i==mx-2 && j==my-2 && k==1 && pressureHasNoDirichletBC(mesh))
                 )
                 {
                     if(peqn->solverType == "HYPRE")
@@ -999,8 +1000,8 @@ PetscErrorCode SetCoeffMatrix(peqn_ *peqn)
                     // Dirichlet or interpolated faces: phi=0 at cell i+1, cross terms included
                     else if
                     (
-                        isInterpolatedCell(k,j,i+1,meshTag) ||
-                        (i==mx-2 && !periodic_i && mesh->boundaryP.iRight=="dirichlet")
+                        (isInterpolatedCell(k,j,i+1,meshTag) && i < mx-2) ||
+                        (i==mx-2 && (mesh->boundaryP.iRight=="dirichlet" || mesh->boundaryP.iRight=="oversetInterpolate"))
                     )
                     {
                         // dpdc: (phi[i+1]-phi[i])*g11, phi[i+1]=0
@@ -1119,8 +1120,8 @@ PetscErrorCode SetCoeffMatrix(peqn_ *peqn)
                     // Dirichlet or interpolated faces: phi=0 at cell i-1, cross terms included
                     else if
                     (
-                        isInterpolatedCell(k,j,i-1,meshTag) ||
-                        (i==1 && !periodic_i && mesh->boundaryP.iLeft=="dirichlet")
+                        (isInterpolatedCell(k,j,i-1,meshTag) && i > 1) ||
+                        (i==1 && (mesh->boundaryP.iLeft=="dirichlet" || mesh->boundaryP.iLeft=="oversetInterpolate"))
                     )
                     {
                         // -dpdc: -(phi[i]-phi[i-1])*g11[i-1], phi[i-1]=0
@@ -1239,8 +1240,8 @@ PetscErrorCode SetCoeffMatrix(peqn_ *peqn)
                     // Dirichlet or interpolated faces: phi=0 at cell j+1, cross terms included
                     else if
                     (
-                        isInterpolatedCell(k,j+1,i,meshTag) ||
-                        (j==my-2 && !periodic_j && mesh->boundaryP.jRight=="dirichlet")
+                        (isInterpolatedCell(k,j+1,i,meshTag) && j < my-2) ||
+                        (j==my-2 && (mesh->boundaryP.jRight=="dirichlet" || mesh->boundaryP.jRight=="oversetInterpolate"))
                     )
                     {
                         // dpdc{j} cross term: (i+1)-(i-1) part only, (·,j+1) part vanishes
@@ -1359,8 +1360,8 @@ PetscErrorCode SetCoeffMatrix(peqn_ *peqn)
                     // Dirichlet or interpolated faces: phi=0 at cell j-1, cross terms included
                     else if
                     (
-                        isInterpolatedCell(k,j-1,i,meshTag) ||
-                        (j==1 && !periodic_j && mesh->boundaryP.jLeft=="dirichlet")
+                        (isInterpolatedCell(k,j-1,i,meshTag) && j>1) ||
+                        (j==1 && (mesh->boundaryP.jLeft=="dirichlet" || mesh->boundaryP.jLeft=="oversetInterpolate"))
                     )
                     {
                         // -dpdc{j-1} cross term: (i+1)-(i-1) part only, (·,j-1) part vanishes
@@ -1479,8 +1480,8 @@ PetscErrorCode SetCoeffMatrix(peqn_ *peqn)
                     // Dirichlet or interpolated faces: phi=0 at cell k+1, cross terms included
                     else if
                     (
-                        isInterpolatedCell(k+1,j,i,meshTag)  || 
-                        (k==mz-2 && !periodic_k && mesh->boundaryP.kRight=="dirichlet")
+                        (isInterpolatedCell(k+1,j,i,meshTag) && k<mz-2) ||
+                        (k==mz-2 && (mesh->boundaryP.kRight=="dirichlet" || mesh->boundaryP.kRight=="oversetInterpolate"))
                     )
                     {
                         // dpdc{k} cross term: (i+1,k)-(i-1,k) part only, (·,k+1) part vanishes
@@ -1599,8 +1600,8 @@ PetscErrorCode SetCoeffMatrix(peqn_ *peqn)
                     // Dirichlet or interpolated faces: phi=0 at cell k-1, cross terms included
                     else if
                     (
-                        isInterpolatedCell(k-1,j,i,meshTag) ||
-                        (k==1 && !periodic_k && mesh->boundaryP.kLeft=="dirichlet")
+                        (isInterpolatedCell(k-1,j,i,meshTag) && k>1) ||
+                        (k==1 && (mesh->boundaryP.kLeft=="dirichlet" || mesh->boundaryP.kLeft=="oversetInterpolate"))
                     )
                     {
                         // -dpdc{k-1} cross term: (i+1)-(i-1) part only, (·,k-1) part vanishes
@@ -1852,7 +1853,7 @@ PetscErrorCode phiToPhi(peqn_ *peqn)
     lys = ys; lye = ye; if (ys==0) lys = ys+1; if (ye==my) lye = ye-1;
     lzs = zs; lze = ze; if (zs==0) lzs = zs+1; if (ze==mz) lze = ze-1;
 
-    VecSet(peqn->Phi, 0.0);
+    //VecSet(peqn->Phi, 0.0);
     VecGetArray(peqn->phi, &phi1d);
     DMDAVecGetArray(da, peqn->Phi, &phi);
     DMDAVecGetArray(da, mesh->lNvert, &nvert);
@@ -1866,11 +1867,18 @@ PetscErrorCode phiToPhi(peqn_ *peqn)
         {
             for (i=lxs; i<lxe; i++)
             {
-                if(isIBMCell(k,j,i,nvert) || isOversetCell(k,j,i,meshTag))
+                /*
+                if(isIBMCell(k,j,i,nvert) || isZeroedCell(k,j,i,meshTag))
                 {
                     phi[k][j][i] = 0.0; pos++;
                 }
+                else if(isInterpolatedCell(k,j,i,meshTag))
+                {
+                    // phi is already set by os interpolation
+                    pos++;
+                }
                 else
+                */
                 {
                     phi[k][j][i] = phi1d[pos++];
                 }
@@ -2068,7 +2076,6 @@ PetscErrorCode SubtractAverageHypre(peqn_ *peqn, HYPRE_IJVector &B)
                         lsum += val;
                         lcount++;
                     }
-
                 }
             }
         }
@@ -2214,27 +2221,37 @@ PetscErrorCode SetRHS(peqn_ *peqn)
 
     DM            da     = mesh->da, fda = mesh->fda;
     DMDALocalInfo info   = mesh->info;
-    PetscInt           xs     = info.xs, xe = info.xs + info.xm;
-    PetscInt           ys     = info.ys, ye = info.ys + info.ym;
-    PetscInt           zs     = info.zs, ze = info.zs + info.zm;
-    PetscInt           mx     = info.mx, my = info.my, mz = info.mz;
+    PetscInt      xs     = info.xs, xe = info.xs + info.xm;
+    PetscInt      ys     = info.ys, ye = info.ys + info.ym;
+    PetscInt      zs     = info.zs, ze = info.zs + info.zm;
+    PetscInt      mx     = info.mx, my = info.my, mz = info.mz;
 
     PetscInt           i, j, k, size;
     PetscInt           lxs, lxe, lys, lye, lzs, lze;
 
-    PetscReal          dt   = clock->dt;
+    PetscReal          dt   = clock->dt, oneByRho = 1.0;
 
-    PetscReal     ***nvert, ***gid, *rhs, ***meshTag;
-    Cmpnts        ***ucont;
+    PetscReal     ***nvert, ***gid, *rhs, ***meshTag, ***phi;
+    Cmpnts        ***icsi, ***ieta, ***izet,
+                  ***jcsi, ***jeta, ***jzet,
+                  ***kcsi, ***keta, ***kzet;
+    Cmpnts        ***ucont, ***rhoFace, ***gradRhoT, ***gradRhoA;
+
+    Vec           G11, G12, G13, G21, G22, G23, G31, G32, G33;
+    PetscReal     ***g11, ***g12, ***g13,
+                  ***g21, ***g22, ***g23,
+                  ***g31, ***g32, ***g33, 
+                  ***iaj, ***jaj, ***kaj;
 
     lxs = xs; lxe = xe; if (xs==0) lxs = xs+1; if (xe==mx) lxe = xe-1;
     lys = ys; lye = ye; if (ys==0) lys = ys+1; if (ye==my) lye = ye-1;
     lzs = zs; lze = ze; if (zs==0) lzs = zs+1; if (ze==mz) lze = ze-1;
 
-    DMDAVecGetArray(fda, ueqn->lUcont, &ucont);
-    DMDAVecGetArray(da,  mesh->lNvert,  &nvert);
+    DMDAVecGetArray(fda, ueqn->lUcont,    &ucont);
+    DMDAVecGetArray(da,  mesh->lNvert,    &nvert);
     DMDAVecGetArray(da,  mesh->lmeshTag,  &meshTag);
-    DMDAVecGetArray(da,  peqn->lGid,    &gid);
+    DMDAVecGetArray(da,  peqn->lGid,      &gid);
+    DMDAVecGetArray(da,  peqn->lPhi,      &phi);
 
     if(peqn->solverType == "PETSc")
     {
@@ -2242,48 +2259,434 @@ PetscErrorCode SetRHS(peqn_ *peqn)
         VecGetLocalSize(peqn->petscRhs, &size);
     }
 
-    for (k=zs; k<lze; k++)
+    if(flags->isTeqnActive)
+        DMDAVecGetArray(fda,  peqn->access->teqn->lGradRhoK, &gradRhoT);
+
+    if(flags->isAeqnActive)
     {
-        for (j=ys; j<lye; j++)
+        DMDAVecGetArray(fda,  peqn->access->aeqn->lRhoFace, &rhoFace);
+        DMDAVecGetArray(fda,  peqn->access->aeqn->lGradRho,     &gradRhoA);
+    }
+
+    // create metric tensor
+    VecDuplicate(mesh->lAj, &G11);
+    VecDuplicate(mesh->lAj, &G12);
+    VecDuplicate(mesh->lAj, &G13);
+    VecDuplicate(mesh->lAj, &G21);
+    VecDuplicate(mesh->lAj, &G22);
+    VecDuplicate(mesh->lAj, &G23);
+    VecDuplicate(mesh->lAj, &G31);
+    VecDuplicate(mesh->lAj, &G32);
+    VecDuplicate(mesh->lAj, &G33);
+
+    DMDAVecGetArray(fda, mesh->lICsi,  &icsi);
+    DMDAVecGetArray(fda, mesh->lIEta,  &ieta);
+    DMDAVecGetArray(fda, mesh->lIZet,  &izet);
+    DMDAVecGetArray(fda, mesh->lJCsi,  &jcsi);
+    DMDAVecGetArray(fda, mesh->lJEta,  &jeta);
+    DMDAVecGetArray(fda, mesh->lJZet,  &jzet);
+    DMDAVecGetArray(fda, mesh->lKCsi,  &kcsi);
+    DMDAVecGetArray(fda, mesh->lKEta,  &keta);
+    DMDAVecGetArray(fda, mesh->lKZet,  &kzet);
+    DMDAVecGetArray(da,  mesh->lIAj,   &iaj);
+    DMDAVecGetArray(da,  mesh->lJAj,   &jaj);
+    DMDAVecGetArray(da,  mesh->lKAj,   &kaj);
+
+    DMDAVecGetArray(da, G11, &g11);
+    DMDAVecGetArray(da, G12, &g12);
+    DMDAVecGetArray(da, G13, &g13);
+    DMDAVecGetArray(da, G21, &g21);
+    DMDAVecGetArray(da, G22, &g22);
+    DMDAVecGetArray(da, G23, &g23);
+    DMDAVecGetArray(da, G31, &g31);
+    DMDAVecGetArray(da, G32, &g32);
+    DMDAVecGetArray(da, G33, &g33);
+
+    // apply boundary conditions to the metric tensor populating also processor ghost cells
+    for (k=lzs-1; k<lze+1; k++)
+    {
+        for (j=lys-1; j<lye+1; j++)
         {
-            for (i=xs; i<lxe; i++)
+            for (i=lxs-1; i<lxe+1; i++)
+            {
+                PetscInt a=i, b=j, c=k;
+
+                if(i==0)
+                {
+                    if(mesh->i_periodic)       a=mx-2;
+                    else if(mesh->ii_periodic) a=-2;
+                    else                       a=1;
+                }
+                if(i==mx-1)
+                {
+                    if(mesh->i_periodic)       a=1;
+                    else if(mesh->ii_periodic) a=mx+1;
+                    else                       a=mx-2;
+                }
+                if(j==0)
+                {
+                    if(mesh->j_periodic)       b=my-2;
+                    else if(mesh->jj_periodic) b=-2;
+                    else                       b=1;
+                }
+                if(j==my-1)
+                {
+                    if(mesh->j_periodic)       b=1;
+                    else if(mesh->jj_periodic) b=my+1;
+                    else                       b=my-2;
+                }
+                if(k==0)
+                {
+                    if(mesh->k_periodic)       c=mz-2;
+                    else if(mesh->kk_periodic) c=-2;
+                    else                       c=1;
+                }
+                if(k==mz-1)
+                {
+                    if(mesh->k_periodic)       c=1;
+                    else if(mesh->kk_periodic) c=mz+1;
+                    else                       c=mz-2;
+                }
+
+                // building metrics tensor
+                g11[k][j][i] = (icsi[c][b][a].x * icsi[c][b][a].x + icsi[c][b][a].y * icsi[c][b][a].y + icsi[c][b][a].z * icsi[c][b][a].z) * iaj[c][b][a];
+                g12[k][j][i] = (ieta[c][b][a].x * icsi[c][b][a].x + ieta[c][b][a].y * icsi[c][b][a].y + ieta[c][b][a].z * icsi[c][b][a].z) * iaj[c][b][a];
+                g13[k][j][i] = (izet[c][b][a].x * icsi[c][b][a].x + izet[c][b][a].y * icsi[c][b][a].y + izet[c][b][a].z * icsi[c][b][a].z) * iaj[c][b][a];
+                g21[k][j][i] = (jcsi[c][b][a].x * jeta[c][b][a].x + jcsi[c][b][a].y * jeta[c][b][a].y + jcsi[c][b][a].z * jeta[c][b][a].z) * jaj[c][b][a];
+                g22[k][j][i] = (jeta[c][b][a].x * jeta[c][b][a].x + jeta[c][b][a].y * jeta[c][b][a].y + jeta[c][b][a].z * jeta[c][b][a].z) * jaj[c][b][a];
+                g23[k][j][i] = (jzet[c][b][a].x * jeta[c][b][a].x + jzet[c][b][a].y * jeta[c][b][a].y + jzet[c][b][a].z * jeta[c][b][a].z) * jaj[c][b][a];
+                g31[k][j][i] = (kcsi[c][b][a].x * kzet[c][b][a].x + kcsi[c][b][a].y * kzet[c][b][a].y + kcsi[c][b][a].z * kzet[c][b][a].z) * kaj[c][b][a];
+                g32[k][j][i] = (keta[c][b][a].x * kzet[c][b][a].x + keta[c][b][a].y * kzet[c][b][a].y + keta[c][b][a].z * kzet[c][b][a].z) * kaj[c][b][a];
+                g33[k][j][i] = (kzet[c][b][a].x * kzet[c][b][a].x + kzet[c][b][a].y * kzet[c][b][a].y + kzet[c][b][a].z * kzet[c][b][a].z) * kaj[c][b][a];
+            }
+        }
+    }
+
+    for (k=lzs; k<lze; k++)
+    {
+        for (j=lys; j<lye; j++)
+        {
+            for (i=lxs; i<lxe; i++)
             {
                 PetscReal val;
 
-                // i, j, k is on solid body or overset cell or pin the solution at the last cell if no Dirichlet BC is applied
+                PetscReal drho_i   = 0.0, drho_j   = 0.0, drho_k  = 0.0, 
+                          drho_im1 = 0.0, drho_jm1 = 0.0, drho_km1 = 0.0;
+
+                if(flags->isTeqnActive)
+                {
+                    drho_i   += gradRhoT[k  ][j  ][i  ].x;
+                    drho_j   += gradRhoT[k  ][j  ][i  ].y;
+                    drho_k   += gradRhoT[k  ][j  ][i  ].z;
+                    drho_im1 += gradRhoT[k  ][j  ][i-1].x;
+                    drho_jm1 += gradRhoT[k  ][j-1][i  ].y;
+                    drho_km1 += gradRhoT[k-1][j  ][i  ].z;
+                }
+
+                if(flags->isAeqnActive)
+                {
+                    drho_i   += gradRhoA[k  ][j  ][i  ].x;
+                    drho_j   += gradRhoA[k  ][j  ][i  ].y;
+                    drho_k   += gradRhoA[k  ][j  ][i  ].z;
+                    drho_im1 += gradRhoA[k  ][j  ][i-1].x;
+                    drho_jm1 += gradRhoA[k  ][j-1][i  ].y;
+                    drho_km1 += gradRhoA[k-1][j  ][i  ].z;
+                }
+
+                // i, j, k is on solid body or zeroed cell: set phi to zero 
                 if(
-                    isIBMCell(k, j, i, nvert) || isOversetCell(k,j,i,meshTag) || 
-                    (i==mx-2 && j==my-2 && k==mz-2 && pressureHasNoDirichletBC(mesh))
+                    isIBMCell(k, j, i, nvert) || isZeroedCell(k,j,i,meshTag)
                 )
                 {
                     val = 0;
+                }
+                // i, j, k is an interpolated cell: use the interpolated phi value
+                else if(isInterpolatedCell(k,j,i,meshTag))
+                {
+                    // phi is already set by os interpolation
+                    val = phi[k][j][i];
+                }
+                // pin the solution at the last cell if no Dirichlet BC is applied
+                else if(i==mx-2 && j==my-2 && k==1 && pressureHasNoDirichletBC(mesh))
+                {
+                    val = 0.0;
                 }
                 // i, j, k is a fluid point
                 else
                 {
                     // val is the divergence of the i, j, k cell.
-                    //Contravariant fluxes balance on the cell is computed.
                     val = 0;
 
                     // i+1/2
-                    val += (ucont[k][j][i].x);
+                    val += (ucont[k][j][i].x - drho_i * dt);
 
                     // i-1/2
-                    val -= (ucont[k][j][i-1].x);
+                    val -= (ucont[k][j][i-1].x - drho_im1 * dt);
 
                     // j+1/2
-                    val += (ucont[k][j][i].y);
+                    val += (ucont[k][j][i].y - drho_j * dt);
 
                     // j-1/2
-                    val -= (ucont[k][j-1][i].y);
+                    val -= (ucont[k][j-1][i].y - drho_jm1 * dt);
 
                     // k+1/2
-                    val += (ucont[k][j][i].z);
+                    val += (ucont[k][j][i].z - drho_k * dt);
 
                     // k-1/2
-                    val -= (ucont[k-1][j][i].z);
+                    val -= (ucont[k-1][j][i].z - drho_km1 * dt);
 
-                    //val *=  1.0 / dt;
+                    // divide by dt
+                    val *=  1.0 / dt;
+
+                    // add contributions from interpolated neighboring cells
+
+                    // contribution from i+1/2 face
+                    if((isInterpolatedCell(k,j,i+1,meshTag) && i<mx-2) || (i==mx-2 && mesh->boundaryP.iRight=="oversetInterpolate"))
+                    {
+                        if(flags->isAeqnActive)
+                            oneByRho = 1.0 / rhoFace[k][j][i].x; 
+
+                        val -= phi[k  ][j  ][i+1] * g11[k][j][i]        * oneByRho;
+
+                        if( (j == my-2) || isIBMIFace(k, j+1, i, i+1, nvert) || isOversetIFace(k, j+1, i, i+1, meshTag))
+                        {
+                            val -= phi[k  ][j  ][i+1] * g12[k][j][i] * 0.50 * oneByRho;
+                            val += phi[k  ][j-1][i+1] * g12[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else if((j == 1) || isIBMIFace(k, j-1, i, i+1, nvert) || isOversetIFace(k, j-1, i, i+1, meshTag))
+                        {
+                            val += phi[k  ][j  ][i+1] * g12[k][j][i] * 0.50 * oneByRho;
+                            val -= phi[k  ][j+1][i+1] * g12[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val -= phi[k  ][j+1][i+1] * g12[k][j][i] * 0.25 * oneByRho;
+                            val += phi[k  ][j-1][i+1] * g12[k][j][i] * 0.25 * oneByRho;
+                        }
+
+                        if((k==mz-2) || isIBMIFace(k+1, j, i, i+1, nvert) || isOversetIFace(k+1, j, i, i+1, meshTag))
+                        {
+                            val -= phi[k  ][j  ][i+1] * g13[k][j][i] * 0.50 * oneByRho;
+                            val += phi[k-1][j  ][i+1] * g13[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else if((k==1) || isIBMIFace(k-1, j, i, i+1, nvert) || isOversetIFace(k-1, j, i, i+1, meshTag))
+                        {
+                            val += phi[k  ][j  ][i+1] * g13[k][j][i] * 0.50 * oneByRho;
+                            val -= phi[k+1][j  ][i+1] * g13[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val -= phi[k+1][j  ][i+1] * g13[k][j][i] * 0.25 * oneByRho;
+                            val += phi[k-1][j  ][i+1] * g13[k][j][i] * 0.25 * oneByRho;
+                        }
+                    }
+
+                    // contribution from i-1/2 face
+                    if((isInterpolatedCell(k,j,i-1,meshTag) && i>1) || (i==1 && mesh->boundaryP.iLeft=="oversetInterpolate"))
+                    {
+                        if(flags->isAeqnActive)
+                            oneByRho = 1.0 / rhoFace[k][j][i-1].x;
+
+                        val -= phi[k  ][j  ][i-1] * g11[k][j][i-1]        * oneByRho;
+
+                        if(j==my-2 || isIBMIFace(k, j+1, i, i-1, nvert) || isOversetIFace(k, j+1, i, i-1, meshTag))
+                        {
+                            val += phi[k  ][j  ][i-1] * g12[k][j][i-1] * 0.50 * oneByRho;
+                            val -= phi[k  ][j-1][i-1] * g12[k][j][i-1] * 0.50 * oneByRho;
+                        }
+                        else if(j==1 || isIBMIFace(k, j-1, i, i-1, nvert) || isOversetIFace(k, j-1, i, i-1, meshTag))
+                        {
+                            val -= phi[k  ][j  ][i-1] * g12[k][j][i-1] * 0.50 * oneByRho;
+                            val += phi[k  ][j+1][i-1] * g12[k][j][i-1] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val += phi[k  ][j+1][i-1] * g12[k][j][i-1] * 0.25 * oneByRho;
+                            val -= phi[k  ][j-1][i-1] * g12[k][j][i-1] * 0.25 * oneByRho;
+                        }
+
+                        if(k==mz-2 || isIBMIFace(k+1, j, i, i-1, nvert) || isOversetIFace(k+1, j, i, i-1, meshTag))
+                        {
+                            val += phi[k  ][j  ][i-1] * g13[k][j][i-1] * 0.50 * oneByRho;
+                            val -= phi[k-1][j  ][i-1] * g13[k][j][i-1] * 0.50 * oneByRho;
+                        }
+                        else if(k==1 || isIBMIFace(k-1, j, i, i-1, nvert) || isOversetIFace(k-1, j, i, i-1, meshTag))
+                        {
+                            val -= phi[k  ][j  ][i-1] * g13[k][j][i-1] * 0.50 * oneByRho;
+                            val += phi[k+1][j  ][i-1] * g13[k][j][i-1] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val += phi[k+1][j  ][i-1] * g13[k][j][i-1] * 0.25 * oneByRho;
+                            val -= phi[k-1][j  ][i-1] * g13[k][j][i-1] * 0.25 * oneByRho;
+                        }
+                    }
+
+                    // contribution from j+1/2 face
+                    if((isInterpolatedCell(k,j+1,i,meshTag) && j<my-2) || (j==my-2 && mesh->boundaryP.jRight=="oversetInterpolate"))
+                    {
+                        if(flags->isAeqnActive)
+                            oneByRho = 1.0 / rhoFace[k][j][i].y;
+                        
+                        val -= phi[k  ][j+1][i  ] * g22[k][j][i]        * oneByRho;
+
+                        if(i==mx-2 || isIBMJFace(k, j, i+1, j+1, nvert) || isOversetJFace(k, j, i+1, j+1, meshTag))
+                        {
+                            val -= phi[k  ][j+1][i  ] * g21[k][j][i] * 0.50 * oneByRho;
+                            val += phi[k  ][j+1][i-1] * g21[k][j][i] * 0.50 * oneByRho;
+                            
+                        }
+                        else if(i==1 || isIBMJFace(k, j, i-1, j+1, nvert) || isOversetJFace(k, j, i-1, j+1, meshTag))
+                        {
+                            val += phi[k  ][j+1][i  ] * g21[k][j][i] * 0.50 * oneByRho;
+                            val -= phi[k  ][j+1][i+1] * g21[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val -= phi[k  ][j+1][i+1] * g21[k][j][i] * 0.25 * oneByRho;
+                            val += phi[k  ][j+1][i-1] * g21[k][j][i] * 0.25 * oneByRho;
+                        }
+
+                        if(k==mz-2 || isIBMJFace(k+1, j, i, j+1, nvert) || isOversetJFace(k+1, j, i, j+1, meshTag))
+                        {
+                            val -= phi[k  ][j+1][i  ] * g23[k][j][i] * 0.50 * oneByRho;
+                            val += phi[k-1][j+1][i  ] * g23[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else if(k==1 || isIBMJFace(k-1, j, i, j+1, nvert) || isOversetJFace(k-1, j, i, j+1, meshTag))
+                        {
+                            val += phi[k  ][j+1][i  ] * g23[k][j][i] * 0.50 * oneByRho;
+                            val -= phi[k+1][j+1][i  ] * g23[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val -= phi[k+1][j+1][i  ] * g23[k][j][i] * 0.25 * oneByRho;
+                            val += phi[k-1][j+1][i  ] * g23[k][j][i] * 0.25 * oneByRho;
+                        }
+                    }
+
+                    // contribution from j-1/2 face
+                    if((isInterpolatedCell(k,j-1,i,meshTag) && j>1) || (j==1 && mesh->boundaryP.jLeft=="oversetInterpolate"))
+                    {
+                        if(flags->isAeqnActive)
+                            oneByRho = 1.0 / rhoFace[k][j-1][i].y;
+                        
+                        val -= phi[k  ][j-1][i  ] * g22[k][j-1][i]        * oneByRho;
+
+                        if(i==mx-2 || isIBMJFace(k, j, i+1, j-1, nvert) || isOversetJFace(k, j, i+1, j-1, meshTag))
+                        {
+                            val += phi[k  ][j-1][i  ] * g21[k][j-1][i] * 0.50 * oneByRho;
+                            val -= phi[k  ][j-1][i-1] * g21[k][j-1][i] * 0.50 * oneByRho;
+                        }
+                        else if(i==1 || isIBMJFace(k, j, i-1, j-1, nvert) || isOversetJFace(k, j, i-1, j-1, meshTag))
+                        {
+                            val -= phi[k  ][j-1][i  ] * g21[k][j-1][i] * 0.50 * oneByRho;
+                            val += phi[k  ][j-1][i+1] * g21[k][j-1][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val += phi[k  ][j-1][i+1] * g21[k][j-1][i] * 0.25 * oneByRho;
+                            val -= phi[k  ][j-1][i-1] * g21[k][j-1][i] * 0.25 * oneByRho;
+                        }
+
+                        if(k==mz-2 || isIBMJFace(k+1, j, i, j-1, nvert) || isOversetJFace(k+1, j, i, j-1, meshTag))
+                        {
+                            val += phi[k  ][j-1][i  ] * g23[k][j-1][i] * 0.50 * oneByRho;
+                            val -= phi[k-1][j-1][i  ] * g23[k][j-1][i] * 0.50 * oneByRho;
+                        }
+                        else if(k==1 || isIBMJFace(k-1, j, i, j-1, nvert) || isOversetJFace(k-1, j, i, j-1, meshTag))
+                        {
+                            val -= phi[k  ][j-1][i  ] * g23[k][j-1][i] * 0.50 * oneByRho;
+                            val += phi[k+1][j-1][i  ] * g23[k][j-1][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val += phi[k+1][j-1][i  ] * g23[k][j-1][i] * 0.25 * oneByRho;
+                            val -= phi[k-1][j-1][i  ] * g23[k][j-1][i] * 0.25 * oneByRho;
+                        }
+                    }
+
+                    // contribution from k+1/2 face
+                    if((isInterpolatedCell(k+1,j,i,meshTag) && k<mz-2) || (k==mz-2 && mesh->boundaryP.kRight=="oversetInterpolate"))
+                    {
+                        if(flags->isAeqnActive)
+                            oneByRho = 1.0 / rhoFace[k][j][i].z;
+                        
+                        val -= phi[k+1][j  ][i  ] * g33[k][j][i]        * oneByRho;
+
+                        if(i==mx-2 || isIBMKFace(k, j, i+1, k+1, nvert) || isOversetKFace(k, j, i+1, k+1, meshTag))
+                        {
+                            val -= phi[k+1][j  ][i  ] * g31[k][j][i] * 0.50 * oneByRho;
+                            val += phi[k+1][j  ][i-1] * g31[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else if(i==1 || isIBMKFace(k, j, i-1, k+1, nvert) || isOversetKFace(k, j, i-1, k+1, meshTag))
+                        {
+                            val += phi[k+1][j  ][i  ] * g31[k][j][i] * 0.50 * oneByRho;
+                            val -= phi[k+1][j  ][i+1] * g31[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val -= phi[k+1][j  ][i+1] * g31[k][j][i] * 0.25 * oneByRho;
+                            val += phi[k+1][j  ][i-1] * g31[k][j][i] * 0.25 * oneByRho;
+                        }
+
+                        if(j==my-2 || isIBMKFace(k, j+1, i, k+1, nvert) || isOversetKFace(k, j+1, i, k+1, meshTag))
+                        {
+                            val -= phi[k+1][j  ][i  ] * g32[k][j][i] * 0.50 * oneByRho;
+                            val += phi[k+1][j-1][i  ] * g32[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else if(j==1 || isIBMKFace(k, j-1, i, k+1, nvert) || isOversetKFace(k, j-1, i, k+1, meshTag))
+                        {
+                            val += phi[k+1][j  ][i  ] * g32[k][j][i] * 0.50 * oneByRho;
+                            val -= phi[k+1][j+1][i  ] * g32[k][j][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val -= phi[k+1][j+1][i  ] * g32[k][j][i] * 0.25 * oneByRho;
+                            val += phi[k+1][j-1][i  ] * g32[k][j][i] * 0.25 * oneByRho;
+                        }
+                        
+                    }
+
+                    // contribution from k-1/2 face
+                    if((isInterpolatedCell(k-1,j,i,meshTag) && k>1) || (k==1 && mesh->boundaryP.kLeft=="oversetInterpolate"))
+                    {
+                        if(flags->isAeqnActive)
+                            oneByRho = 1.0 / rhoFace[k-1][j][i].z;
+                        
+                        val -= phi[k-1][j  ][i  ] * g33[k-1][j][i]        * oneByRho;
+
+                        if(i==mx-2 || isIBMKFace(k, j, i+1, k-1, nvert) || isOversetKFace(k, j, i+1, k-1, meshTag))
+                        {                            
+                            val += phi[k-1][j  ][i  ] * g31[k-1][j][i] * 0.50 * oneByRho;
+                            val -= phi[k-1][j  ][i-1] * g31[k-1][j][i] * 0.50 * oneByRho;
+                        }
+                        else if(i==1 || isIBMKFace(k, j, i-1, k-1, nvert) || isOversetKFace(k, j, i-1, k-1, meshTag))
+                        {
+                            val -= phi[k-1][j  ][i  ] * g31[k-1][j][i] * 0.50 * oneByRho;
+                            val += phi[k-1][j  ][i+1] * g31[k-1][j][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val += phi[k-1][j  ][i+1] * g31[k-1][j][i] * 0.25 * oneByRho;
+                            val -= phi[k-1][j  ][i-1] * g31[k-1][j][i] * 0.25 * oneByRho;
+                        }
+
+                        if(j==my-2 || isIBMKFace(k, j+1, i, k-1, nvert) || isOversetKFace(k, j+1, i, k-1, meshTag))
+                        {
+                            val += phi[k-1][j  ][i  ] * g32[k-1][j][i] * 0.50 * oneByRho;
+                            val -= phi[k-1][j-1][i  ] * g32[k-1][j][i] * 0.50 * oneByRho;
+                        }
+                        else if(j==1 || isIBMKFace(k, j-1, i, k-1, nvert) || isOversetKFace(k, j-1, i, k-1, meshTag))
+                        {
+                            val -= phi[k-1][j  ][i  ] * g32[k-1][j][i] * 0.50 * oneByRho;
+                            val += phi[k-1][j+1][i  ] * g32[k-1][j][i] * 0.50 * oneByRho;
+                        }
+                        else
+                        {
+                            val += phi[k-1][j+1][i  ] * g32[k-1][j][i] * 0.25 * oneByRho;
+                            val -= phi[k-1][j-1][i  ] * g32[k-1][j][i] * 0.25 * oneByRho;
+                        }
+                    }
                 }
 
                 if(peqn->solverType == "HYPRE")
@@ -2318,10 +2721,54 @@ PetscErrorCode SetRHS(peqn_ *peqn)
         VecAssemblyEnd  (peqn->petscRhs);
     }
 
-    DMDAVecRestoreArray(fda, ueqn->lUcont, &ucont);
-    DMDAVecRestoreArray(da,  mesh->lNvert,  &nvert);
-    DMDAVecRestoreArray(da,  mesh->lmeshTag,  &meshTag);
-    DMDAVecRestoreArray(da,  peqn->lGid,    &gid);
+    // restore the arrays
+    DMDAVecRestoreArray(da, G11, &g11);
+    DMDAVecRestoreArray(da, G12, &g12);
+    DMDAVecRestoreArray(da, G13, &g13);
+    DMDAVecRestoreArray(da, G21, &g21);
+    DMDAVecRestoreArray(da, G22, &g22);
+    DMDAVecRestoreArray(da, G23, &g23);
+    DMDAVecRestoreArray(da, G31, &g31);
+    DMDAVecRestoreArray(da, G32, &g32);
+    DMDAVecRestoreArray(da, G33, &g33);
+
+    VecDestroy(&G11);
+    VecDestroy(&G12);
+    VecDestroy(&G13);
+    VecDestroy(&G21);
+    VecDestroy(&G22);
+    VecDestroy(&G23);
+    VecDestroy(&G31);
+    VecDestroy(&G32);
+    VecDestroy(&G33);
+
+    DMDAVecRestoreArray(fda, ueqn->lUcont,   &ucont);
+    DMDAVecRestoreArray(da,  mesh->lNvert,   &nvert);
+    DMDAVecRestoreArray(da,  mesh->lmeshTag, &meshTag);
+    DMDAVecRestoreArray(da,  peqn->lGid,     &gid);
+    DMDAVecRestoreArray(da,  peqn->lPhi,     &phi);
+
+    DMDAVecRestoreArray(fda, mesh->lICsi,  &icsi);
+    DMDAVecRestoreArray(fda, mesh->lIEta,  &ieta);
+    DMDAVecRestoreArray(fda, mesh->lIZet,  &izet);
+    DMDAVecRestoreArray(fda, mesh->lJCsi,  &jcsi);
+    DMDAVecRestoreArray(fda, mesh->lJEta,  &jeta);
+    DMDAVecRestoreArray(fda, mesh->lJZet,  &jzet);
+    DMDAVecRestoreArray(fda, mesh->lKCsi,  &kcsi);
+    DMDAVecRestoreArray(fda, mesh->lKEta,  &keta);
+    DMDAVecRestoreArray(fda, mesh->lKZet,  &kzet);
+    DMDAVecRestoreArray(da,  mesh->lIAj,   &iaj);
+    DMDAVecRestoreArray(da,  mesh->lJAj,   &jaj);
+    DMDAVecRestoreArray(da,  mesh->lKAj,   &kaj);
+
+    if(flags->isTeqnActive)
+        DMDAVecRestoreArray(fda,  peqn->access->teqn->lGradRhoK, &gradRhoT);
+
+    if(flags->isAeqnActive)
+    {
+        DMDAVecRestoreArray(fda,  peqn->access->aeqn->lRhoFace, &rhoFace);
+        DMDAVecRestoreArray(fda,  peqn->access->aeqn->lGradRho,     &gradRhoA);
+    }
 
     return(0);
 }
@@ -2756,11 +3203,376 @@ PetscErrorCode AdjustIBMFlux(peqn_ *peqn)
 
 //***************************************************************************************************************//
 
+PetscErrorCode AdjustOSFlux(peqn_ *peqn)
+{
+    mesh_         *mesh = peqn->access->mesh;
+    ueqn_         *ueqn = peqn->access->ueqn;
+    DM            da    = mesh->da, fda = mesh->fda;
+    DMDALocalInfo info = mesh->info;
+
+    PetscInt      xs = info.xs, xe = info.xs + info.xm;
+    PetscInt      ys = info.ys, ye = info.ys + info.ym;
+    PetscInt      zs = info.zs, ze = info.zs + info.zm;
+    PetscInt      mx = info.mx, my = info.my, mz = info.mz;
+
+    PetscInt      i, j, k;
+    PetscInt      lxs, lxe, lys, lye, lzs, lze;
+
+    PetscReal     ***nvert, ***meshTag;
+    Cmpnts        ***ucor;
+
+    PetscReal     local_influx  = 0.0, local_outflux  = 0.0;
+    PetscReal     global_influx = 0.0, global_outflux = 0.0, global_flux;
+
+    // indices for internal cells
+    lxs = xs; if (lxs==0) lxs++; lxe = xe; if (lxe==mx) lxe--;
+    lys = ys; if (lys==0) lys++; lye = ye; if (lye==my) lye--;
+    lzs = zs; if (lzs==0) lzs++; lze = ze; if (lze==mz) lze--;
+
+    DMDAVecGetArray(fda, ueqn->Ucont, &ucor);
+    DMDAVecGetArray(da, mesh->lNvert, &nvert);
+    DMDAVecGetArray(da, mesh->lmeshTag, &meshTag);
+
+    // first pass: compute local influx (to OS) and outflux (from OS)
+    for (k = lzs; k < lze; k++)
+    {
+        for (j = lys; j < lye; j++)
+        {
+            for (i = lxs; i < lxe; i++)
+            {
+                // left boundary (fluid at i,j,k; OS at i+1,j+1,k+1)
+                if (isFluidCell(k, j, i, nvert) && isCalculatedCell(k, j, i, meshTag))
+                {
+                    // i-left boundary
+                    if (isInterpolatedCell(k, j, i+1, meshTag) && i < mx - 2)
+                    {
+                        if (ucor[k][j][i].x > 0) // Flow to IBM (u_x > 0)
+                        {
+                            local_influx += fabs(ucor[k][j][i].x);
+                        }
+                        else // Flow from IBM (u_x < 0)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].x);
+                        }
+                    }
+
+                    // j-left boundary
+                    if (isInterpolatedCell(k, j+1, i, meshTag) && j < my - 2)
+                    {
+                        if (ucor[k][j][i].y > 0) // Flow to IBM (u_y > 0)
+                        {
+                            local_influx += fabs(ucor[k][j][i].y);
+                        }
+                        else // Flow from IBM (u_y < 0)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].y);
+                        }
+                    }
+
+                    // k-left boundary
+                    if (isInterpolatedCell(k+1, j, i, meshTag) && k < mz - 2)
+                    {
+                        if (ucor[k][j][i].z > 0) // Flow to IBM (u_z > 0)
+                        {
+                            local_influx += fabs(ucor[k][j][i].z);
+                        }
+                        else // Flow from IBM (u_z < 0)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].z);
+                        }
+                    }
+                }
+
+                // right boundary (IBM at i,j,k; fluid at i+1,j+1,k+1)
+                if (isInterpolatedCell(k, j, i, meshTag))
+                {
+                    // i-right boundary
+                    if (isFluidCell(k, j, i+1, nvert) && isCalculatedCell(k, j, i+1, meshTag) && i < mx - 2)
+                    {
+                        if (ucor[k][j][i].x < 0) // Flow to IBM (u_x < 0)
+                        {
+                            local_influx += fabs(ucor[k][j][i].x);
+                        }
+                        else // Flow from IBM (u_x > 0)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].x);
+                        }
+                    }
+
+                    // j-right boundary
+                    if (isFluidCell(k, j+1, i, nvert) && isCalculatedCell(k, j+1, i, meshTag) && j < my - 2)
+                    {
+                        if (ucor[k][j][i].y < 0) // Flow to IBM (u_y < 0)
+                        {
+                            local_influx += fabs(ucor[k][j][i].y);
+                        }
+                        else // Flow from IBM (u_y > 0)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].y);
+                        }
+                    }
+
+                    // k-right boundary
+                    if (isFluidCell(k+1, j, i, nvert) && isCalculatedCell(k+1, j, i, meshTag) && k < mz - 2)
+                    {
+                        if (ucor[k][j][i].z < 0) // Flow to IBM (u_z < 0)
+                        {
+                            local_influx += fabs(ucor[k][j][i].z);
+                        }
+                        else // Flow from IBM (u_z > 0)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].z);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // compute global net flux before correction
+    MPI_Allreduce(&local_influx, &global_influx, 1, MPIU_REAL, MPIU_SUM, mesh->MESH_COMM);
+    MPI_Allreduce(&local_outflux, &global_outflux, 1, MPIU_REAL, MPIU_SUM, mesh->MESH_COMM);
+    global_flux = global_influx - global_outflux;
+
+    // second pass: apply global flux-proportional correction
+    for (k = lzs; k < lze; k++)
+    {
+        for (j = lys; j < lye; j++)
+        {
+            for (i = lxs; i < lxe; i++)
+            {
+                // left boundary (fluid at i,j,k; IBM at i+1,j+1,k+1)
+                if (isFluidCell(k, j, i, nvert) && isCalculatedCell(k, j, i, meshTag))
+                {
+                    // i-left boundary
+                    if (isInterpolatedCell(k, j, i+1, meshTag) && i < mx - 2)
+                    {
+                        if (ucor[k][j][i].x > 0) // Influx (to IBM)
+                        {
+                            if (global_influx > 1e-15)
+                                ucor[k][j][i].x -= 0.5 * global_flux * (ucor[k][j][i].x / global_influx);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            if (global_outflux > 1e-15)
+                                ucor[k][j][i].x += 0.5 * global_flux * (ucor[k][j][i].x / global_outflux);
+                        }
+                    }
+
+                    // j-left boundary
+                    if (isInterpolatedCell(k, j+1, i, meshTag) && j < my - 2)
+                    {
+                        if (ucor[k][j][i].y > 0) // Influx (to IBM)
+                        {
+                            if (global_influx > 1e-15)
+                                ucor[k][j][i].y -= 0.5 * global_flux * (ucor[k][j][i].y / global_influx);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            if (global_outflux > 1e-15)
+                                ucor[k][j][i].y += 0.5 * global_flux * (ucor[k][j][i].y / global_outflux);
+                        }
+                    }
+
+                    // k-left boundary
+                    if (isInterpolatedCell(k+1, j, i, meshTag) && k < mz - 2)
+                    {
+                        if (ucor[k][j][i].z > 0) // Influx (to IBM)
+                        {
+                            if (global_influx > 1e-15)
+                                ucor[k][j][i].z -= 0.5 * global_flux * (ucor[k][j][i].z / global_influx);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            if (global_outflux > 1e-15)
+                                ucor[k][j][i].z += 0.5 * global_flux * (ucor[k][j][i].z / global_outflux);
+                        }
+                    }
+                }
+
+                // right boundary (IBM at i,j,k; fluid at i+1,j+1,k+1)
+                if (isInterpolatedCell(k, j, i, meshTag))
+                {
+                    // i-right boundary
+                    if (isFluidCell(k, j, i+1, nvert) && isCalculatedCell(k, j, i+1, meshTag) && i < mx - 2)
+                    {
+                        if (ucor[k][j][i].x < 0) // Influx (to IBM)
+                        {
+                            if (global_influx > 1e-15)
+                                ucor[k][j][i].x -= 0.5 * global_flux * (ucor[k][j][i].x / global_influx);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            if (global_outflux > 1e-15)
+                                ucor[k][j][i].x += 0.5 * global_flux * (ucor[k][j][i].x / global_outflux);
+                        }
+                    }
+
+                    // j-right boundary
+                    if (isFluidCell(k, j+1, i, nvert) && isCalculatedCell(k, j+1, i, meshTag) && j < my - 2)
+                    {
+                        if (ucor[k][j][i].y < 0) // Influx (to IBM)
+                        {
+                            if (global_influx > 1e-15)
+                                ucor[k][j][i].y -= 0.5 * global_flux * (ucor[k][j][i].y / global_influx);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            if (global_outflux > 1e-15)
+                                ucor[k][j][i].y += 0.5 * global_flux * (ucor[k][j][i].y / global_outflux);
+                        }
+                    }
+
+                    // k-right boundary
+                    if (isFluidCell(k+1, j, i, nvert) && isCalculatedCell(k+1, j, i, meshTag) && k < mz - 2)
+                    {
+                        if (ucor[k][j][i].z < 0) // Influx (to IBM)
+                        {
+                            if (global_influx > 1e-15)
+                                ucor[k][j][i].z -= 0.5 * global_flux * (ucor[k][j][i].z / global_influx);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            if (global_outflux > 1e-15)
+                                ucor[k][j][i].z += 0.5 * global_flux * (ucor[k][j][i].z / global_outflux);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    DMDAVecRestoreArray(da, mesh->lNvert, &nvert);
+    DMDAVecRestoreArray(da, mesh->lmeshTag, &meshTag);
+    DMDAVecRestoreArray(fda, ueqn->Ucont, &ucor);
+
+    DMGlobalToLocalBegin(fda, ueqn->Ucont, INSERT_VALUES, ueqn->lUcont);
+    DMGlobalToLocalEnd(fda, ueqn->Ucont, INSERT_VALUES, ueqn->lUcont);
+
+    // third pass: Recompute flux after correction for debugging
+    local_influx = 0.0; local_outflux = 0.0;
+
+    DMDAVecGetArray(fda, ueqn->Ucont, &ucor);
+    DMDAVecGetArray(da, mesh->lNvert, &nvert);
+    DMDAVecGetArray(da, mesh->lmeshTag, &meshTag);
+
+    for (k = lzs; k < lze; k++)
+    {
+        for (j = lys; j < lye; j++)
+        {
+            for (i = lxs; i < lxe; i++)
+            {
+                // left boundary
+                if (isFluidCell(k, j, i, nvert) && isCalculatedCell(k, j, i, meshTag))
+                {
+                    // i-left boundary
+                    if (isInterpolatedCell(k, j, i+1, meshTag) && i < mx - 2)
+                    {
+                        if (ucor[k][j][i].x > 0) // Influx (to IBM)
+                        {
+                            local_influx += fabs(ucor[k][j][i].x);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].x);
+                        }
+                    }
+
+                    // j-left boundary
+                    if (isInterpolatedCell(k, j+1, i, meshTag) && j < my - 2)
+                    {
+                        if (ucor[k][j][i].y > 0) // Influx (to IBM)
+                        {
+                            local_influx += fabs(ucor[k][j][i].y);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].y);
+                        }
+                    }
+
+                    // k-left boundary
+                    if (isInterpolatedCell(k+1, j, i, meshTag) && k < mz - 2)
+                    {
+                        if (ucor[k][j][i].z > 0) // Influx (to IBM)
+                        {
+                            local_influx += fabs(ucor[k][j][i].z);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].z);
+                        }
+                    }
+                }
+
+                // right boundary
+                if (isInterpolatedCell(k, j, i, meshTag))
+                {
+                    // i-right boundary
+                    if (isFluidCell(k, j, i+1, nvert) && isCalculatedCell(k, j, i+1, meshTag) && i < mx - 2)
+                    {
+                        if (ucor[k][j][i].x < 0) // Influx (to IBM)
+                        {
+                            local_influx += fabs(ucor[k][j][i].x);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].x);
+                        }
+                    }
+
+                    // j-right boundary
+                    if (isFluidCell(k, j+1, i, nvert) && isCalculatedCell(k, j+1, i, meshTag) && j < my - 2)
+                    {
+                        if (ucor[k][j][i].y < 0) // Influx (to IBM)
+                        {
+                            local_influx += fabs(ucor[k][j][i].y);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].y);
+                        }
+                    }
+
+                    // k-right boundary
+                    if (isFluidCell(k+1, j, i, nvert) && isCalculatedCell(k+1, j, i, meshTag) && k < mz - 2)
+                    {
+                        if (ucor[k][j][i].z < 0) // Influx (to IBM)
+                        {
+                            local_influx += fabs(ucor[k][j][i].z);
+                        }
+                        else // Outflux (from IBM)
+                        {
+                            local_outflux += fabs(ucor[k][j][i].z);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    DMDAVecRestoreArray(da, mesh->lNvert, &nvert);
+    DMDAVecRestoreArray(da, mesh->lmeshTag, &meshTag);
+    DMDAVecRestoreArray(fda, ueqn->Ucont, &ucor);
+
+    // Compute global net flux after correction
+    MPI_Allreduce(&local_influx, &global_influx, 1, MPIU_REAL, MPIU_SUM, mesh->MESH_COMM);
+    MPI_Allreduce(&local_outflux, &global_outflux, 1, MPIU_REAL, MPIU_SUM, mesh->MESH_COMM);
+    global_flux = global_influx - global_outflux;
+
+    // Print global flux for debugging
+    //PetscPrintf(PETSC_COMM_WORLD, "Post-correction global net flux: %e (influx to OS: %e, outflux from OS: %e)\n",
+                //global_flux, global_influx, global_outflux);
+
+    return(0);
+}
+
+//***************************************************************************************************************//
+
 PetscErrorCode ProjectVelocity(peqn_ *peqn)
 {
     mesh_         *mesh  = peqn->access->mesh;
     ueqn_         *ueqn  = peqn->access->ueqn;
-    aeqn_         *aeqn;
     clock_        *clock = peqn->access->clock;
     flags_        *flags = peqn->access->flags;
     DM            da     = mesh->da, fda = mesh->fda;
@@ -2780,7 +3592,7 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
     PetscReal     ***iaj, ***jaj, ***kaj;
     PetscReal     ***phi, ***nvert, ***meshTag;
 
-    Cmpnts        ***ucont, ***rhoFace;
+    Cmpnts        ***ucont, ***rhoFace, ***gradRhoT, ***gradRhoA;
 
     PetscReal     dpdc, dpde, dpdz, oneByRho = 1.0;
 
@@ -2800,19 +3612,25 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
     DMDAVecGetArray(da,   mesh->lIAj,     &iaj);
     DMDAVecGetArray(da,   mesh->lJAj,     &jaj);
     DMDAVecGetArray(da,   mesh->lKAj,     &kaj);
+    
     DMDAVecGetArray(da,   mesh->lNvert,   &nvert);
     DMDAVecGetArray(da,   mesh->lmeshTag, &meshTag);
 
     DMDAVecGetArray(da,   peqn->lPhi,     &phi);
     DMDAVecGetArray(fda,  ueqn->Ucont,    &ucont);
 
+    if(flags->isTeqnActive)
+        DMDAVecGetArray(fda,  peqn->access->teqn->lGradRhoK, &gradRhoT);
+
     if(flags->isAeqnActive)
+    {
         DMDAVecGetArray(fda,  peqn->access->aeqn->lRhoFace, &rhoFace);
+        DMDAVecGetArray(fda,  peqn->access->aeqn->lGradRho,     &gradRhoA);
+    }
 
     PetscInt periodic_i = mesh->i_periodic + mesh->ii_periodic,
              periodic_j = mesh->j_periodic + mesh->jj_periodic,
              periodic_k = mesh->k_periodic + mesh->kk_periodic;
-
 
     for (k=zs; k<lze; k++)
     {
@@ -2820,13 +3638,17 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
         {
             for (i=xs; i<lxe; i++)
             {
-                if(j > 0 && k > 0)
+                PetscInt isValidIFace = isFluidIFace(k, j, i, i+1, nvert) && !isZeroedIFace(k, j, i, i+1, meshTag);
+                PetscInt isValidJFace = isFluidJFace(k, j, i, j+1, nvert) && !isZeroedJFace(k, j, i, j+1, meshTag);
+                PetscInt isValidKFace = isFluidKFace(k, j, i, k+1, nvert) && !isZeroedKFace(k, j, i, k+1, meshTag);
+
+                if(j > 0 && k > 0 && isValidIFace)
                 {
                     // compute one by rho at i face 
                     if(flags->isAeqnActive)
                         oneByRho = 1.0 / rhoFace[k][j][i].x;
 
-                    dpdc     = phi[k][j][i + 1] - phi[k][j][i];
+                    dpdc     = phi[k][j][i+1] - phi[k][j][i];
                     dpde     = 0.;
                     dpdz     = 0.;
 
@@ -2875,12 +3697,19 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
 
                     if
                     (
-                        isFluidIFace(k, j, i, i+1, nvert) && isCalculatedIFace(k, j, i, i+1, meshTag) &&
-                        ( 
-                            (i > 0 && i < mx-2 ) || periodic_i
-                        )
+                        (i > 0 && i < mx-2 ) || periodic_i ||
+                        (i == mx-2 && (mesh->boundaryP.iRight=="dirichlet" || mesh->boundaryP.iRight=="oversetInterpolate")) ||
+                        (i == 0    && (mesh->boundaryP.iLeft =="dirichlet" || mesh->boundaryP.iLeft =="oversetInterpolate"))
                     )
                     {
+                        PetscReal drho_i = 0.0;
+
+                        if(flags->isTeqnActive)
+                            drho_i += gradRhoT[k][j][i].x;
+                        
+                        if(flags->isAeqnActive)
+                            drho_i += gradRhoA[k][j][i].x;
+
                         // full gradient correction for calculated face
                         ucont[k][j][i].x
                         -=
@@ -2902,43 +3731,12 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
                                 izet[k][j][i].x * icsi[k][j][i].x +
                                 izet[k][j][i].y * icsi[k][j][i].y +
                                 izet[k][j][i].z * icsi[k][j][i].z
-                            ) * iaj[k][j][i]
-                        /*-grad_rho_optionally*/);// * clock->dt;
-                    }
-                    else if 
-                    (
-                        isInterpolatedIFace(k, j, i, i+1, meshTag) ||
-                        (i == mx-2 && !periodic_i && mesh->boundaryP.iRight=="dirichlet") ||
-                        (i == 0    && !periodic_i && mesh->boundaryP.iLeft=="dirichlet")
-                    )
-                    {
-                        // full gradient: cross terms retained, phi at far cell already zero via UpdatePhiBCs
-                        ucont[k][j][i].x
-                        -=
-                        (
-                            dpdc * oneByRho *
-                            (
-                                icsi[k][j][i].x * icsi[k][j][i].x +
-                                icsi[k][j][i].y * icsi[k][j][i].y +
-                                icsi[k][j][i].z * icsi[k][j][i].z
-                            ) * iaj[k][j][i] +
-                            dpde * oneByRho *
-                            (
-                                ieta[k][j][i].x * icsi[k][j][i].x +
-                                ieta[k][j][i].y * icsi[k][j][i].y +
-                                ieta[k][j][i].z * icsi[k][j][i].z
-                            ) * iaj[k][j][i] +
-                            dpdz * oneByRho *
-                            (
-                                izet[k][j][i].x * icsi[k][j][i].x +
-                                izet[k][j][i].y * icsi[k][j][i].y +
-                                izet[k][j][i].z * icsi[k][j][i].z
-                            ) * iaj[k][j][i]
-                        );// * clock->dt;
+                            ) * iaj[k][j][i] 
+                        + drho_i) * clock->dt;
                     }
                 }
 
-                if(i > 0 && k > 0)
+                if(i > 0 && k > 0 && isValidJFace)
                 {
                     // compute one by rho at j face 
                     if(flags->isAeqnActive)
@@ -2995,12 +3793,20 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
 
                     if
                     (
-                        isFluidJFace(k, j, i, j+1, nvert) && isCalculatedJFace(k, j, i, j+1, meshTag) &&
-                        (
-                            (j > 0 && j < my-2) || periodic_j
-                        )
+                        (j > 0 && j < my-2) || periodic_j ||
+                        (j == my-2 && (mesh->boundaryP.jRight=="dirichlet" || mesh->boundaryP.jRight=="oversetInterpolate")) ||
+                        (j == 0    && (mesh->boundaryP.jLeft =="dirichlet" || mesh->boundaryP.jLeft =="oversetInterpolate"))
+                        
                     )
                     {
+                        PetscReal drho_j = 0.0;
+
+                        if(flags->isTeqnActive)
+                            drho_j += gradRhoT[k][j][i].y;
+
+                        if(flags->isAeqnActive)
+                            drho_j += gradRhoA[k][j][i].y;
+
                         // full gradient correction for calculated face
                         ucont[k][j][i].y
                         -=
@@ -3022,43 +3828,12 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
                                 jzet[k][j][i].x * jeta[k][j][i].x +
                                 jzet[k][j][i].y * jeta[k][j][i].y +
                                 jzet[k][j][i].z * jeta[k][j][i].z
-                            ) * jaj[k][j][i]
-                        /*-grad_rho_optionally*/);// * clock->dt;
-                    }
-                    else if
-                    (
-                        isInterpolatedJFace(k, j, i, j+1, meshTag) ||
-                        (j == my-2 && !periodic_j && mesh->boundaryP.jRight=="dirichlet") ||
-                        (j == 0    && !periodic_j && mesh->boundaryP.jLeft=="dirichlet")
-                    )
-                    {
-                        // full gradient: cross terms retained, phi at far cell already zero via UpdatePhiBCs
-                        ucont[k][j][i].y
-                        -=
-                        (
-                            dpdc * oneByRho *
-                            (
-                                jcsi[k][j][i].x * jeta[k][j][i].x +
-                                jcsi[k][j][i].y * jeta[k][j][i].y +
-                                jcsi[k][j][i].z * jeta[k][j][i].z
-                            ) * jaj[k][j][i] +
-                            dpde * oneByRho *
-                            (
-                                jeta[k][j][i].x * jeta[k][j][i].x +
-                                jeta[k][j][i].y * jeta[k][j][i].y +
-                                jeta[k][j][i].z * jeta[k][j][i].z
-                            ) * jaj[k][j][i] +
-                            dpdz * oneByRho *
-                            (
-                                jzet[k][j][i].x * jeta[k][j][i].x +
-                                jzet[k][j][i].y * jeta[k][j][i].y +
-                                jzet[k][j][i].z * jeta[k][j][i].z
-                            ) * jaj[k][j][i]
-                        );// * clock->dt;
+                            ) * jaj[k][j][i] 
+                        + drho_j) * clock->dt;
                     }
                 }
 
-                if(i > 0 && j > 0)
+                if(i > 0 && j > 0 && isValidKFace)
                 {
                     // compute one by rho at k face
                     if(flags->isAeqnActive)
@@ -3114,12 +3889,19 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
 
                     if
                     (
-                        isFluidKFace(k, j, i, k+1, nvert) && isCalculatedKFace(k, j, i, k+1, meshTag) &&
-                        (
-                            (k > 0 && k < mz-2) || periodic_k
-                        )
+                        (k > 0 && k < mz-2) || periodic_k ||
+                        (k == mz-2 && (mesh->boundaryP.kRight=="dirichlet" || mesh->boundaryP.kRight=="oversetInterpolate")) ||
+                        (k == 0    && (mesh->boundaryP.kLeft =="dirichlet" || mesh->boundaryP.kLeft =="oversetInterpolate"))
                     )
                     {
+                        PetscReal drho_k = 0.0;
+
+                        if(flags->isTeqnActive)
+                            drho_k += gradRhoT[k][j][i].z;
+
+                        if(flags->isAeqnActive)
+                            drho_k += gradRhoA[k][j][i].z;
+
                         // full gradient correction for calculated face
                         ucont[k][j][i].z
                         -=
@@ -3141,39 +3923,8 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
                                 kzet[k][j][i].x * kzet[k][j][i].x +
                                 kzet[k][j][i].y * kzet[k][j][i].y +
                                 kzet[k][j][i].z * kzet[k][j][i].z
-                            ) * kaj[k][j][i]
-                        /*-grad_rho_optionally*/);// * clock->dt;
-                    }
-                    else if
-                    (
-                        isInterpolatedKFace(k, j, i, k+1, meshTag) ||
-                        (k == mz-2 && !periodic_k && mesh->boundaryP.kRight=="dirichlet") ||
-                        (k == 0    && !periodic_k && mesh->boundaryP.kLeft=="dirichlet")
-                    )
-                    {
-                        // full gradient: cross terms retained, phi at far cell already zero via UpdatePhiBCs
-                        ucont[k][j][i].z
-                        -=
-                        (
-                            dpdc * oneByRho *
-                            (
-                                kcsi[k][j][i].x * kzet[k][j][i].x +
-                                kcsi[k][j][i].y * kzet[k][j][i].y +
-                                kcsi[k][j][i].z * kzet[k][j][i].z
-                            ) * kaj[k][j][i] +
-                            dpde * oneByRho *
-                            (
-                                keta[k][j][i].x * kzet[k][j][i].x +
-                                keta[k][j][i].y * kzet[k][j][i].y +
-                                keta[k][j][i].z * kzet[k][j][i].z
-                            ) * kaj[k][j][i] +
-                            dpdz * oneByRho *
-                            (
-                                kzet[k][j][i].x * kzet[k][j][i].x +
-                                kzet[k][j][i].y * kzet[k][j][i].y +
-                                kzet[k][j][i].z * kzet[k][j][i].z
-                            ) * kaj[k][j][i]
-                        );// * clock->dt;
+                            ) * kaj[k][j][i] 
+                        + drho_k) * clock->dt;
                     }
                 }
             }
@@ -3192,17 +3943,21 @@ PetscErrorCode ProjectVelocity(peqn_ *peqn)
     DMDAVecRestoreArray(da,   mesh->lIAj,     &iaj);
     DMDAVecRestoreArray(da,   mesh->lJAj,     &jaj);
     DMDAVecRestoreArray(da,   mesh->lKAj,     &kaj);
+
     DMDAVecRestoreArray(da,   mesh->lNvert,   &nvert);
     DMDAVecRestoreArray(da,   mesh->lmeshTag, &meshTag);
 
     DMDAVecRestoreArray(da,   peqn->lPhi,     &phi);
     DMDAVecRestoreArray(fda,  ueqn->Ucont,    &ucont);
 
+    if(flags->isTeqnActive)
+        DMDAVecRestoreArray(fda,  peqn->access->teqn->lGradRhoK, &gradRhoT);
+
     if(flags->isAeqnActive)
     {
         DMDAVecRestoreArray(fda,  peqn->access->aeqn->lRhoFace, &rhoFace);
+        DMDAVecRestoreArray(fda,  peqn->access->aeqn->lGradRho,     &gradRhoA);
     }
-
 
     DMGlobalToLocalBegin(fda, ueqn->Ucont, INSERT_VALUES, ueqn->lUcont);
     DMGlobalToLocalEnd  (fda, ueqn->Ucont, INSERT_VALUES, ueqn->lUcont);
@@ -3219,12 +3974,12 @@ PetscErrorCode UpdatePressure(peqn_ *peqn)
 {
     mesh_         *mesh  = peqn->access->mesh;
     clock_        *clock = peqn->access->clock;
-    DM            da   = mesh->da, fda = mesh->fda;
-    DMDALocalInfo info = mesh->info;
-    PetscInt      xs   = info.xs, xe = info.xs + info.xm;
-    PetscInt      ys   = info.ys, ye = info.ys + info.ym;
-    PetscInt      zs   = info.zs, ze = info.zs + info.zm;
-    PetscInt      mx   = info.mx, my = info.my, mz = info.mz;
+    DM            da     = mesh->da, fda = mesh->fda;
+    DMDALocalInfo info   = mesh->info;
+    PetscInt      xs     = info.xs, xe = info.xs + info.xm;
+    PetscInt      ys     = info.ys, ye = info.ys + info.ym;
+    PetscInt      zs     = info.zs, ze = info.zs + info.zm;
+    PetscInt      mx     = info.mx, my = info.my, mz = info.mz;
 
     PetscInt      i, j, k;
     PetscInt      lxs, lxe, lys, lye, lzs, lze;
@@ -3246,14 +4001,20 @@ PetscErrorCode UpdatePressure(peqn_ *peqn)
         {
             for (i=xs; i<xe; i++)
             {
-                if (isIBMCell(k, j, i, nvert) || isOversetCell(k, j, i, meshTag)) 
+                /*
+                if (isIBMCell(k, j, i, nvert) || isZeroedCell(k,j,i,meshTag))
                 {
                     p[k][j][i] = 0.0;
                 }
+                else if(isInterpolatedCell(k,j,i,meshTag))
+                {
+                    p[k][j][i] += lphi[k][j][i];
+                }
                 else
+                */
                 {
                     // p updated only at fluid cells
-                    p[k][j][i] += lphi[k][j][i] / clock->dt;
+                    p[k][j][i] = lphi[k][j][i];
                 }
             }
         }
@@ -3714,31 +4475,37 @@ PetscErrorCode GradP(peqn_ *peqn)
     DMDAVecGetArray(da,  peqn->lP,  &p );
     DMDAVecGetArray(fda, ueqn->dP, &dp);
 
+    PetscInt periodic_i = mesh->i_periodic + mesh->ii_periodic,
+             periodic_j = mesh->j_periodic + mesh->jj_periodic,
+             periodic_k = mesh->k_periodic + mesh->kk_periodic;
+
+
+
     for (k=zs; k<lze; k++)
     {
         for (j=ys; j<lye; j++)
         {
             for (i=xs; i<lxe; i++)
             {
-                PetscReal g11_i = (icsi[k][j][i].x * icsi[k][j][i].x + icsi[k][j][i].y * icsi[k][j][i].y + icsi[k][j][i].z * icsi[k][j][i].z);
-                PetscReal g12_i = (ieta[k][j][i].x * icsi[k][j][i].x + ieta[k][j][i].y * icsi[k][j][i].y + ieta[k][j][i].z * icsi[k][j][i].z);
-                PetscReal g13_i = (izet[k][j][i].x * icsi[k][j][i].x + izet[k][j][i].y * icsi[k][j][i].y + izet[k][j][i].z * icsi[k][j][i].z);
-                PetscReal g21_j = (jcsi[k][j][i].x * jeta[k][j][i].x + jcsi[k][j][i].y * jeta[k][j][i].y + jcsi[k][j][i].z * jeta[k][j][i].z);
-                PetscReal g22_j = (jeta[k][j][i].x * jeta[k][j][i].x + jeta[k][j][i].y * jeta[k][j][i].y + jeta[k][j][i].z * jeta[k][j][i].z);
-                PetscReal g23_j = (jzet[k][j][i].x * jeta[k][j][i].x + jzet[k][j][i].y * jeta[k][j][i].y + jzet[k][j][i].z * jeta[k][j][i].z);
-                PetscReal g31_k = (kcsi[k][j][i].x * kzet[k][j][i].x + kcsi[k][j][i].y * kzet[k][j][i].y + kcsi[k][j][i].z * kzet[k][j][i].z);
-                PetscReal g32_k = (keta[k][j][i].x * kzet[k][j][i].x + keta[k][j][i].y * kzet[k][j][i].y + keta[k][j][i].z * kzet[k][j][i].z);
-                PetscReal g33_k = (kzet[k][j][i].x * kzet[k][j][i].x + kzet[k][j][i].y * kzet[k][j][i].y + kzet[k][j][i].z * kzet[k][j][i].z);
+                PetscInt isValidIFace = isFluidIFace(k, j, i, i+1, nvert) && !isZeroedIFace(k, j, i, i+1, meshTag);
+                PetscInt isValidJFace = isFluidJFace(k, j, i, j+1, nvert) && !isZeroedJFace(k, j, i, j+1, meshTag);
+                PetscInt isValidKFace = isFluidKFace(k, j, i, k+1, nvert) && !isZeroedKFace(k, j, i, k+1, meshTag);
 
                 // pressure gradient in the i-direction
-                if(j > 0 && k > 0)
+                if(j > 0 && k > 0 && isValidIFace)
                 {
+                    PetscReal g11_i = (icsi[k][j][i].x * icsi[k][j][i].x + icsi[k][j][i].y * icsi[k][j][i].y + icsi[k][j][i].z * icsi[k][j][i].z);
+                    PetscReal g12_i = (ieta[k][j][i].x * icsi[k][j][i].x + ieta[k][j][i].y * icsi[k][j][i].y + ieta[k][j][i].z * icsi[k][j][i].z);
+                    PetscReal g13_i = (izet[k][j][i].x * icsi[k][j][i].x + izet[k][j][i].y * icsi[k][j][i].y + izet[k][j][i].z * icsi[k][j][i].z);
+
                     dpdc = p[k][j][i+1] - p[k][j][i];
+                    dpde     = 0.;
+                    dpdz     = 0.;
 
                     if
                     (
                         // j-right boundary -> use upwind only at the corner faces
-                        (j==my-2 && i==mx-2) || isOversetIFace(k, j+1, i, i+1, meshTag)
+                        (j==my-2) || isIBMIFace(k, j+1, i, i+1, nvert) || isOversetIFace(k, j+1, i, i+1, meshTag)
                     )
                     {
                         dpde = (p[k][j  ][i  ] - p[k][j-1][i  ] + p[k][j  ][i+1] - p[k][j-1][i+1]) * 0.5;
@@ -3746,7 +4513,7 @@ PetscErrorCode GradP(peqn_ *peqn)
                     else if
                     (
                         // j-left boundary -> use upwind  only at the corner faces
-                        (j == 1 && i == mx-2) || isOversetIFace(k, j-1, i, i+1, meshTag)
+                        (j == 1) || isIBMIFace(k, j-1, i, i+1, nvert) || isOversetIFace(k, j-1, i, i+1, meshTag)
                     )
                     {
                         dpde = (p[k][j+1][i  ] - p[k][j  ][i  ] + p[k][j+1][i+1] - p[k][j  ][i+1]) * 0.5;
@@ -3759,7 +4526,7 @@ PetscErrorCode GradP(peqn_ *peqn)
                     if
                     (
                         // k-right boundary -> use upwind  only at the corner faces
-                        (k == mz-2 && i==mx-2) || isOversetIFace(k+1, j, i, i+1, meshTag)
+                        (k == mz-2) || isIBMIFace(k+1, j, i, i+1, nvert) || isOversetIFace(k+1, j, i, i+1, meshTag)
                     )
                     {
                         dpdz = (p[k][j][i  ] - p[k-1][j][i  ] + p[k][j][i+1] - p[k-1][j][i+1]) * 0.5;
@@ -3767,7 +4534,7 @@ PetscErrorCode GradP(peqn_ *peqn)
                     else if
                     (
                         // k-left boundary  -> use upwind  only at the corner faces
-                        (k == 1 && i==mx-2) || isOversetIFace(k-1, j, i, i+1, meshTag)
+                        (k == 1) || isIBMIFace(k-1, j, i, i+1, nvert) || isOversetIFace(k-1, j, i, i+1, meshTag)
                     )
                     {
                         dpdz = (p[k+1][j][i  ] - p[k][j][i  ] + p[k+1][j][i+1] - p[k][j][i+1]) * 0.5;
@@ -3777,16 +4544,31 @@ PetscErrorCode GradP(peqn_ *peqn)
                         dpdz = (p[k+1][j][i] - p[k-1][j][i] + p[k+1][j][i+1] - p[k-1][j][i+1]) * 0.25;
                     }
 
-                    dp[k][j][i].x = (dpdc * g11_i + dpde *  g12_i + dpdz * g13_i) * iaj[k][j][i];
+                    if
+                    (
+                        (i > 0 && i < mx-2 ) || periodic_i ||
+                        (i == mx-2 && (mesh->boundaryP.iRight=="dirichlet" || mesh->boundaryP.iRight=="oversetInterpolate")) ||
+                        (i == 0    && (mesh->boundaryP.iLeft =="dirichlet" || mesh->boundaryP.iLeft =="oversetInterpolate"))
+                    )
+                    {
+                        dp[k][j][i].x = (dpdc * g11_i + dpde *  g12_i + dpdz * g13_i) * iaj[k][j][i];
+                    }
                 }
 
                 // pressure gradient in the j-direction
-                if(i > 0 && k > 0)
+                if(i > 0 && k > 0 && isValidJFace)
                 {
+                    PetscReal g21_j = (jcsi[k][j][i].x * jeta[k][j][i].x + jcsi[k][j][i].y * jeta[k][j][i].y + jcsi[k][j][i].z * jeta[k][j][i].z);
+                    PetscReal g22_j = (jeta[k][j][i].x * jeta[k][j][i].x + jeta[k][j][i].y * jeta[k][j][i].y + jeta[k][j][i].z * jeta[k][j][i].z);
+                    PetscReal g23_j = (jzet[k][j][i].x * jeta[k][j][i].x + jzet[k][j][i].y * jeta[k][j][i].y + jzet[k][j][i].z * jeta[k][j][i].z);
+
+                    dpdc = 0.;
+                    dpdz = 0.;
+
                     if
                     (
                         // i-right boundary -> use upwind  only at the corner faces
-                        (i == mx-2 && j==my-2) || isOversetJFace(k, j, i+1, j+1, meshTag)
+                        (i == mx-2) || isIBMJFace(k, j, i+1, j+1, nvert) || isOversetJFace(k, j, i+1, j+1, meshTag)
                     )
                     {
                         dpdc = (p[k][j  ][i] - p[k][j  ][i-1] + p[k][j+1][i] - p[k][j+1][i-1]) * 0.5;
@@ -3794,7 +4576,7 @@ PetscErrorCode GradP(peqn_ *peqn)
                     else if
                     (
                         // i-left boundary -> use upwind  only at the corner faces
-                        (i == 1 && j==my-2) || isOversetJFace(k, j, i-1, j+1, meshTag)
+                        (i == 1) || isIBMJFace(k, j, i-1, j+1, nvert) || isOversetJFace(k, j, i-1, j+1, meshTag)
                     )
                     {
                         dpdc = (p[k][j  ][i+1] - p[k][j  ][i] + p[k][j+1][i+1] - p[k][j+1][i]) * 0.5;
@@ -3809,7 +4591,7 @@ PetscErrorCode GradP(peqn_ *peqn)
                     if
                     (
                         // k-right boundary -> use upwind  only at the corner faces
-                        (k == mz-2 && j== my-2) || isOversetJFace(k+1, j, i, j+1, meshTag)
+                        (k == mz-2)|| isIBMJFace(k+1, j, i, j+1, nvert) || isOversetJFace(k+1, j, i, j+1, meshTag)
                     )
                     {
                         dpdz = (p[k][j  ][i] - p[k-1][j  ][i] + p[k][j+1][i] - p[k-1][j+1][i]) * 0.5;
@@ -3817,7 +4599,7 @@ PetscErrorCode GradP(peqn_ *peqn)
                     else if
                     (
                         // k-left boundary -> use upwind  only at the corner faces
-                        (k == 1 && j== my-2) || isOversetJFace(k-1, j, i, j+1, meshTag)
+                        (k == 1)|| isIBMJFace(k-1, j, i, j+1, nvert) || isOversetJFace(k-1, j, i, j+1, meshTag)
                     )
                     {
                         dpdz = (p[k+1][j  ][i] - p[k][j  ][i] + p[k+1][j+1][i] - p[k][j+1][i]) * 0.5;
@@ -3827,16 +4609,32 @@ PetscErrorCode GradP(peqn_ *peqn)
                         dpdz = (p[k+1][j  ][i] - p[k-1][j  ][i] + p[k+1][j+1][i] - p[k-1][j+1][i]) * 0.25;
                     }
 
-                    dp[k][j][i].y = (dpdc * g21_j + dpde * g22_j + dpdz * g23_j) * jaj[k][j][i];
+                    if
+                    (
+                        (j > 0 && j < my-2) || periodic_j ||
+                        (j == my-2 && (mesh->boundaryP.jRight=="dirichlet" || mesh->boundaryP.jRight=="oversetInterpolate")) ||
+                        (j == 0    && (mesh->boundaryP.jLeft =="dirichlet" || mesh->boundaryP.jLeft =="oversetInterpolate"))
+                        
+                    )
+                    {
+                        dp[k][j][i].y = (dpdc * g21_j + dpde * g22_j + dpdz * g23_j) * jaj[k][j][i];
+                    }
                 }
 
                 // pressure gradient in the k-direction
-                if(i > 0 && j > 0)
+                if(i > 0 && j > 0 && isValidKFace)
                 {
+                    PetscReal g31_k = (kcsi[k][j][i].x * kzet[k][j][i].x + kcsi[k][j][i].y * kzet[k][j][i].y + kcsi[k][j][i].z * kzet[k][j][i].z);
+                    PetscReal g32_k = (keta[k][j][i].x * kzet[k][j][i].x + keta[k][j][i].y * kzet[k][j][i].y + keta[k][j][i].z * kzet[k][j][i].z);
+                    PetscReal g33_k = (kzet[k][j][i].x * kzet[k][j][i].x + kzet[k][j][i].y * kzet[k][j][i].y + kzet[k][j][i].z * kzet[k][j][i].z);
+
+                    dpdc = 0.;
+                    dpde = 0.;
+
                     if
                     (
                         // i-right boundary -> use upwind  only at the corner faces
-                        (i == mx - 2 && k==mz-2) || isOversetKFace(k, j, i+1, k+1, meshTag)
+                        (i == mx - 2) || isIBMKFace(k, j, i+1, k+1, nvert) || isOversetKFace(k, j, i+1, k+1, meshTag)
                     )
                     {
                         dpdc = (p[k  ][j][i] - p[k  ][j][i-1] + p[k+1][j][i] - p[k+1][j][i-1]) * 0.5;
@@ -3844,7 +4642,7 @@ PetscErrorCode GradP(peqn_ *peqn)
                     else if
                     (
                         // i-left boundary -> use upwind  only at the corner faces
-                        (i == 1 && k == mz - 2) || isOversetKFace(k, j, i-1, k+1, meshTag)
+                        (i == 1) || isIBMKFace(k, j, i-1, k+1, nvert) || isOversetKFace(k, j, i-1, k+1, meshTag)
                     )
                     {
                         dpdc = (p[k  ][j][i+1] - p[k  ][j][i] + p[k+1][j][i+1] - p[k+1][j][i]) * 0.5;
@@ -3857,7 +4655,7 @@ PetscErrorCode GradP(peqn_ *peqn)
                     if
                     (
                         // j-right boundary -> use upwind  only at the corner faces
-                        (j == my - 2 && k==mz-2) || isOversetKFace(k, j+1, i, k+1, meshTag)
+                        (j == my - 2)|| isIBMKFace(k, j+1, i, k+1, nvert) || isOversetKFace(k, j+1, i, k+1, meshTag)
                     )
                     {
                         dpde = (p[k  ][j][i] - p[k  ][j-1][i] + p[k+1][j][i] - p[k+1][j-1][i]) * 0.5;
@@ -3865,7 +4663,7 @@ PetscErrorCode GradP(peqn_ *peqn)
                     else if
                     (
                         // j-left boundary -> use upwind  only at the corner faces
-                        (j == 1 && k==mz-2)  || isOversetKFace(k, j-1, i, k+1, meshTag)
+                        (j == 1) || isIBMKFace(k, j-1, i, k+1, nvert) || isOversetKFace(k, j-1, i, k+1, meshTag)
                     )
                     {
                         dpde = (p[k  ][j+1][i] - p[k  ][j][i] + p[k+1][j+1][i] - p[k+1][j][i]) * 0.5;
@@ -3877,7 +4675,15 @@ PetscErrorCode GradP(peqn_ *peqn)
 
                     dpdz = (p[k+1][j][i] - p[k][j][i]);
 
-                    dp[k][j][i].z = (dpdc * g31_k + dpde * g32_k + dpdz * g33_k) * kaj[k][j][i];
+                    if
+                    (
+                        (k > 0 && k < mz-2) || periodic_k ||
+                        (k == mz-2 && (mesh->boundaryP.kRight=="dirichlet" || mesh->boundaryP.kRight=="oversetInterpolate")) ||
+                        (k == 0    && (mesh->boundaryP.kLeft =="dirichlet" || mesh->boundaryP.kLeft =="oversetInterpolate"))
+                    )
+                    {
+                        dp[k][j][i].z = (dpdc * g31_k + dpde * g32_k + dpdz * g33_k) * kaj[k][j][i];
+                    }
                 }
             }
         }
@@ -3925,6 +4731,12 @@ PetscErrorCode SolvePEqn(peqn_ *peqn)
     if(flags->isIBMActive)
     {
         AdjustIBMFlux(peqn);
+        MPI_Barrier(mesh->MESH_COMM);
+    }
+
+    if(flags->isOversetActive)
+    {
+        AdjustOSFlux(peqn);
         MPI_Barrier(mesh->MESH_COMM);
     }
 
@@ -4012,7 +4824,7 @@ PetscErrorCode SolvePEqn(peqn_ *peqn)
         MPI_Barrier(mesh->MESH_COMM);
 
         // remove the null space from the initial guess before the solve and sets blanked points to zero 
-        SubtractAverageHypre(peqn, peqn->hypreP);
+        // SubtractAverageHypre(peqn, peqn->hypreP);
 
         // compute initial residual
         peqn->initialPoissonRes = L2NormHypre(peqn, peqn->hypreA, peqn->hypreP, peqn->hypreRhs);
@@ -4061,7 +4873,7 @@ PetscErrorCode SolvePEqn(peqn_ *peqn)
     else if(peqn->solverType == "PETSc")
     {
         // remove the null space from the initial guess before the solve and set blanked points to zero (might be redundant for PETSc)
-        SubtractAveragePETSc(peqn, peqn->phi);
+        // SubtractAveragePETSc(peqn, peqn->phi);
 
         // compute initial residual
         KSPSolve(peqn->ksp, peqn->petscRhs, peqn->phi);
@@ -4085,8 +4897,10 @@ PetscErrorCode SolvePEqn(peqn_ *peqn)
     MPI_Barrier(mesh->MESH_COMM);
 
     // update pressure
-    UpdatePressure(peqn);
-
+    //UpdatePressure(peqn);
+    VecCopy(peqn->Phi,  peqn->P);
+    VecCopy(peqn->lPhi, peqn->lP);
+  
     // update velocity (also project at interpolated faces when overset is actve - might want to do that also for IBM)
     ProjectVelocity(peqn);
 
