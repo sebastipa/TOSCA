@@ -228,7 +228,7 @@ PetscErrorCode UpdateDomainInterpolation(PetscInt d, domain_ *domain, PetscInt l
     // 2: update boundary conditions: updates remaining domain boundaries
     UpdateCartesianBCs(domain[d].ueqn);
     UpdateContravariantBCs(domain[d].ueqn);
-    UpdatePressureBCs(domain[d].peqn);
+    //UpdatePressureBCs(domain[d].peqn);
 
     if (domain[d].flags.isTeqnActive)
     {
@@ -285,11 +285,11 @@ PetscErrorCode SyncPressureAcrossDomains(domain_ *domain)
         // read p[end][end][end] on whichever rank owns it and send it to all other ranks
         PetscReal localRef = 0.0;
 
-        //if (xs <= 1 && 1 < xe && ys <= 1 && 1 < ye && zs <= 1 && 1 < ze)
-        if(xe >= mx-2 && mx-2 > xs && ye >= my-2 && my-2 > ys && ze >= mz-2 && mz-2 > zs)
+        if (xs <= 1 && 1 < xe && ys <= 1 && 1 < ye && zs <= 1 && 1 < ze)
+        //if(xe >= mx-2 && mx-2 > xs && ye >= my-2 && my-2 > ys && ze >= mz-2 && mz-2 > zs)
         {
-            //localRef  = p[1][1][1];
-            localRef  = p[mz-2][my-2][mx-2];
+            localRef  = p[1][1][1];
+            //localRef  = p[mz-2][my-2][mx-2];
         }
 
         PetscReal globalRef = 0.0;
@@ -300,7 +300,7 @@ PetscErrorCode SyncPressureAcrossDomains(domain_ *domain)
         for (j = ys; j < ye; j++)
         for (i = xs; i < xe; i++)
         {
-            if(isIBMCell(k, j, i, nvert) || isOversetCell(k, j, i, meshTag)) 
+            if(isIBMCell(k, j, i, nvert) || isZeroedCell(k, j, i, meshTag)) 
             {
                 p[k][j][i] = 0.0;
             }
@@ -371,11 +371,11 @@ PetscErrorCode SyncPressureAcrossDomains(domain_ *domain)
         DMDAVecGetArray(rootDa, rootMesh->lmeshTag, &rootMeshTag);
 
         PetscReal localRef = 0.0;
-        //if (rxs <= 1 && 1 < rxe && rys <= 1 && 1 < rye && rzs <= 1 && 1 < rze)
-        if(rxe >= rmx-2 && rmx-2 > rxs && rye >= rmy-2 && rmy-2 > rys && rze >= rmz-2 && rmz-2 > rzs)
+        if (rxs <= 1 && 1 < rxe && rys <= 1 && 1 < rye && rzs <= 1 && 1 < rze)
+        //if(rxe >= rmx-2 && rmx-2 > rxs && rye >= rmy-2 && rmy-2 > rys && rze >= rmz-2 && rmz-2 > rzs)
         {
-            //localRef = rootP[1][1][1];
-            localRef = rootP[rmz-2][rmy-2][rmx-2];
+            localRef = rootP[1][1][1];
+            //localRef = rootP[rmz-2][rmy-2][rmx-2];
         }
 
         PetscReal globalRef = 0.0;
@@ -385,7 +385,7 @@ PetscErrorCode SyncPressureAcrossDomains(domain_ *domain)
         for (j = rys; j < rye; j++)
         for (i = rxs; i < rxe; i++)
         {
-            if(isIBMCell(k, j, i, rootNvert) || isOversetCell(k, j, i, rootMeshTag)) 
+            if(isIBMCell(k, j, i, rootNvert) || isZeroedCell(k, j, i, rootMeshTag)) 
             {
                 rootP[k][j][i] = 0.0;
             }
@@ -455,15 +455,15 @@ PetscErrorCode SyncPressureAcrossDomains(domain_ *domain)
                 PetscInt czs = cInfo.zs, cze = cInfo.zs + cInfo.zm;
                 PetscInt cmx = cInfo.mx, cmy = cInfo.my, cmz = cInfo.mz;
 
-                //if (cxs <= 1 && 1 < cxe && cys <= 1 && 1 < cye && czs <= 1 && 1 < cze)
-                if(cxe >= cmx-2 && cmx-2 > cxs && cye >= cmy-2 && cmy-2 > cys && cze >= cmz-2 && cmz-2 > czs)
+                if (cxs <= 1 && 1 < cxe && cys <= 1 && 1 < cye && czs <= 1 && 1 < cze)
+                //if(cxe >= cmx-2 && cmx-2 > cxs && cye >= cmy-2 && cmy-2 > cys && cze >= cmz-2 && cmz-2 > czs)
                 {
-                    //localChildX = childCent[1][1][1].x;
-                    //localChildY = childCent[1][1][1].y;
-                    //localChildZ = childCent[1][1][1].z;
-                    localChildX = childCent[cmz-2][cmy-2][cmx-2].x;
-                    localChildY = childCent[cmz-2][cmy-2][cmx-2].y;
-                    localChildZ = childCent[cmz-2][cmy-2][cmx-2].z;
+                    localChildX = childCent[1][1][1].x;
+                    localChildY = childCent[1][1][1].y;
+                    localChildZ = childCent[1][1][1].z;
+                    //localChildX = childCent[cmz-2][cmy-2][cmx-2].x;
+                    //localChildY = childCent[cmz-2][cmy-2][cmx-2].y;
+                    //localChildZ = childCent[cmz-2][cmy-2][cmx-2].z;
                 }
 
                 DMDAVecRestoreArray(cFda, childMesh->lCent, &childCent);
@@ -530,11 +530,11 @@ PetscErrorCode SyncPressureAcrossDomains(domain_ *domain)
                 PetscInt cys = cInfo.ys, cye = cInfo.ys + cInfo.ym;
                 PetscInt czs = cInfo.zs, cze = cInfo.zs + cInfo.zm;
                 PetscInt cmx = cInfo.mx, cmy = cInfo.my, cmz = cInfo.mz;
-                //if (cxs <= 1 && 1 < cxe && cys <= 1 && 1 < cye && czs <= 1 && 1 < cze)
-                if(cxe >= cmx-2 && cmx-2 > cxs && cye >= cmy-2 && cmy-2 > cys && cze >= cmz-2 && cmz-2 > czs)
+                if (cxs <= 1 && 1 < cxe && cys <= 1 && 1 < cye && czs <= 1 && 1 < cze)
+                //if(cxe >= cmx-2 && cmx-2 > cxs && cye >= cmy-2 && cmy-2 > cys && cze >= cmz-2 && cmz-2 > czs)
                 {
-                    //localChildP = childP[1][1][1];
-                    localChildP = childP[cmz-2][cmy-2][cmx-2];
+                    localChildP = childP[1][1][1];
+                    //localChildP = childP[cmz-2][cmy-2][cmx-2];
                 }
             }
 
@@ -552,9 +552,9 @@ PetscErrorCode SyncPressureAcrossDomains(domain_ *domain)
             for (j = cys; j < cye; j++)
             for (i = cxs; i < cxe; i++)
             {        
-                if(isIBMCell(k, j, i, childNvert) || isOversetCell(k, j, i, childMeshTag)) 
+                if(isIBMCell(k, j, i, childNvert) || isZeroedCell(k, j, i, childMeshTag)) 
                 {
-                    childP[k][j][i] = 0.0;
+                   childP[k][j][i] = 0.0;
                 }
                 else
                 {
@@ -1014,8 +1014,8 @@ PetscErrorCode interpolateACellTrilinearP2C(mesh_ *meshD, mesh_ *meshA)
     DMDAVecGetArray(fdaD, ueqnD->lUcat, &lucatD);
     DMDAVecGetArray(fdaA, ueqnA->Ucat,  &ucatA);
     DMDAVecGetArray(fdaD, meshD->lCent, &cent);
-    DMDAVecGetArray(daD,  peqnD->lP,    &lpressD);
-    DMDAVecGetArray(daA,  peqnA->P,     &pressA);
+    DMDAVecGetArray(daD,  peqnD->lPhi,    &lpressD);
+    DMDAVecGetArray(daA,  peqnA->Phi,     &pressA);
     if (flags->isTeqnActive)
     {
         DMDAVecGetArray(daD, teqnD->lTmprt, &ltempD);
@@ -1090,8 +1090,8 @@ PetscErrorCode interpolateACellTrilinearP2C(mesh_ *meshD, mesh_ *meshA)
     DMDAVecRestoreArray(fdaD, ueqnD->lUcat, &lucatD);
     DMDAVecRestoreArray(fdaA, ueqnA->Ucat,  &ucatA);
     DMDAVecRestoreArray(fdaD, meshD->lCent, &cent);
-    DMDAVecRestoreArray(daD,  peqnD->lP,    &lpressD);
-    DMDAVecRestoreArray(daA,  peqnA->P,     &pressA);
+    DMDAVecRestoreArray(daD,  peqnD->lPhi,    &lpressD);
+    DMDAVecRestoreArray(daA,  peqnA->Phi,     &pressA);
     if (flags->isTeqnActive)
     {
         DMDAVecRestoreArray(daD, teqnD->lTmprt, &ltempD);
@@ -1099,8 +1099,8 @@ PetscErrorCode interpolateACellTrilinearP2C(mesh_ *meshD, mesh_ *meshA)
         DMGlobalToLocalBegin(daA, teqnA->Tmprt, INSERT_VALUES, teqnA->lTmprt);
         DMGlobalToLocalEnd  (daA, teqnA->Tmprt, INSERT_VALUES, teqnA->lTmprt);
     }
-    DMGlobalToLocalBegin(daA,  peqnA->P,    INSERT_VALUES, peqnA->lP);
-    DMGlobalToLocalEnd  (daA,  peqnA->P,    INSERT_VALUES, peqnA->lP);
+    DMGlobalToLocalBegin(daA,  peqnA->Phi,    INSERT_VALUES, peqnA->lPhi);
+    DMGlobalToLocalEnd  (daA,  peqnA->Phi,    INSERT_VALUES, peqnA->lPhi);
     DMGlobalToLocalBegin(fdaA, ueqnA->Ucat, INSERT_VALUES, ueqnA->lUcat);
     DMGlobalToLocalEnd  (fdaA, ueqnA->Ucat, INSERT_VALUES, ueqnA->lUcat);
 
@@ -1136,8 +1136,8 @@ PetscErrorCode interpolateACellTrilinearC2P(mesh_ *meshD, mesh_ *meshA, PetscInt
     DMDAVecGetArray(fdaD, ueqnD->lUcat, &lucatD);
     DMDAVecGetArray(fdaA, ueqnA->Ucat,  &ucatA);
     DMDAVecGetArray(fdaD, meshD->lCent, &cent);
-    DMDAVecGetArray(daD,  peqnD->lP,    &lpressD);
-    DMDAVecGetArray(daA,  peqnA->P,     &pressA);
+    DMDAVecGetArray(daD,  peqnD->lPhi,    &lpressD);
+    DMDAVecGetArray(daA,  peqnA->Phi,     &pressA);
     if (flags->isTeqnActive)
     {
         DMDAVecGetArray(daD, teqnD->lTmprt, &ltempD);
@@ -1248,8 +1248,8 @@ PetscErrorCode interpolateACellTrilinearC2P(mesh_ *meshD, mesh_ *meshA, PetscInt
     DMDAVecRestoreArray(fdaD, ueqnD->lUcat, &lucatD);
     DMDAVecRestoreArray(fdaA, ueqnA->Ucat,  &ucatA);
     DMDAVecRestoreArray(fdaD, meshD->lCent, &cent);
-    DMDAVecRestoreArray(daD,  peqnD->lP,    &lpressD);
-    DMDAVecRestoreArray(daA,  peqnA->P,     &pressA);
+    DMDAVecRestoreArray(daD,  peqnD->lPhi,    &lpressD);
+    DMDAVecRestoreArray(daA,  peqnA->Phi,     &pressA);
     if (flags->isTeqnActive)
     {
         DMDAVecRestoreArray(daD, teqnD->lTmprt, &ltempD);
@@ -1257,18 +1257,19 @@ PetscErrorCode interpolateACellTrilinearC2P(mesh_ *meshD, mesh_ *meshA, PetscInt
         DMGlobalToLocalBegin(daA, teqnA->Tmprt, INSERT_VALUES, teqnA->lTmprt);
         DMGlobalToLocalEnd  (daA, teqnA->Tmprt, INSERT_VALUES, teqnA->lTmprt);
     }
-    DMGlobalToLocalBegin(daA,  peqnA->P,    INSERT_VALUES, peqnA->lP);
-    DMGlobalToLocalEnd  (daA,  peqnA->P,    INSERT_VALUES, peqnA->lP);
+    DMGlobalToLocalBegin(daA,  peqnA->Phi,    INSERT_VALUES, peqnA->lPhi);
+    DMGlobalToLocalEnd  (daA,  peqnA->Phi,    INSERT_VALUES, peqnA->lPhi);
     DMGlobalToLocalBegin(fdaA, ueqnA->Ucat, INSERT_VALUES, ueqnA->lUcat);
     DMGlobalToLocalEnd  (fdaA, ueqnA->Ucat, INSERT_VALUES, ueqnA->lUcat);
 
-    setBackgroundBC(meshA);
+    setBackgroundBC(meshA, 1);
+    
     return 0;
 }
 
 //***************************************************************************************************************//
 
-PetscErrorCode setBackgroundBC(mesh_ *meshA)
+PetscErrorCode setBackgroundBC(mesh_ *meshA, PetscInt prestep)
 {
     ueqn_         *ueqn = meshA->access->ueqn;
     teqn_         *teqn = meshA->access->teqn;
@@ -1325,30 +1326,71 @@ PetscErrorCode setBackgroundBC(mesh_ *meshA)
         }
 
         if (isInterpolatedIFace(k,j,i, i+1, meshTag)) 
-        {
-            ucx = (lucat[k][j][i].x + lucat[k][j][i+1].x) * 0.5;
-            ucy = (lucat[k][j][i].y + lucat[k][j][i+1].y) * 0.5;
-            ucz = (lucat[k][j][i].z + lucat[k][j][i+1].z) * 0.5;
+        {   
+            PetscReal  boundaryFlux;
+            if(prestep)
+            {
+                if(isInterpolatedCell(k, j, i, meshTag))
+                {
+                    boundaryFlux = nDot(lucat[k][j][i], icsi[k][j][i]);
+                }
+                else if(isInterpolatedCell(k, j, i+1, meshTag))
+                {
+                    boundaryFlux = nDot(lucat[k][j][i+1], icsi[k][j][i]);
+                }
+            }
+            else
+            {
+                boundaryFlux = nDot(centralVec(lucat[k][j][i], lucat[k][j][i+1]), icsi[k][j][i]);
+            }
 
-            ucont[k][j][i].x = (ucx * icsi[k][j][i].x + ucy * icsi[k][j][i].y + ucz * icsi[k][j][i].z);
-        }
+            ucont[k][j][i].x = boundaryFlux;
+        }  
 
         if (isInterpolatedJFace(k,j,i, j+1, meshTag)) 
         {
-            ucx = (lucat[k][j+1][i].x + lucat[k][j][i].x) * 0.5;
-            ucy = (lucat[k][j+1][i].y + lucat[k][j][i].y) * 0.5;
-            ucz = (lucat[k][j+1][i].z + lucat[k][j][i].z) * 0.5;
+            PetscReal  boundaryFlux;
 
-            ucont[k][j][i].y = (ucx * jeta[k][j][i].x + ucy * jeta[k][j][i].y + ucz * jeta[k][j][i].z);
+            if(prestep)
+            {
+                if(isInterpolatedCell(k, j, i, meshTag))
+                {
+                    boundaryFlux = nDot(lucat[k][j][i], jeta[k][j][i]);
+                }
+                else if(isInterpolatedCell(k, j+1, i, meshTag))
+                {
+                    boundaryFlux = nDot(lucat[k][j+1][i], jeta[k][j][i]);
+                }
+            }
+            else
+            {
+                boundaryFlux = nDot(centralVec(lucat[k][j][i], lucat[k][j+1][i]), jeta[k][j][i]);
+            }
+
+            ucont[k][j][i].y = boundaryFlux;
         }
 
         if (isInterpolatedKFace(k,j,i, k+1, meshTag))
         {
-            ucx = (lucat[k+1][j][i].x + lucat[k][j][i].x) * 0.5;
-            ucy = (lucat[k+1][j][i].y + lucat[k][j][i].y) * 0.5;
-            ucz = (lucat[k+1][j][i].z + lucat[k][j][i].z) * 0.5;
+            PetscReal boundaryFlux;
 
-            ucont[k][j][i].z = (ucx * kzet[k][j][i].x + ucy * kzet[k][j][i].y + ucz * kzet[k][j][i].z);
+            if(prestep)
+            {
+                if(isInterpolatedCell(k, j, i, meshTag))
+                {
+                    boundaryFlux = nDot(lucat[k][j][i], kzet[k][j][i]);
+                }
+                else if(isInterpolatedCell(k+1, j, i, meshTag))
+                {
+                    boundaryFlux = nDot(lucat[k+1][j][i], kzet[k][j][i]);
+                }
+            }
+            else
+            {
+                boundaryFlux = nDot(centralVec(lucat[k][j][i], lucat[k+1][j][i]), kzet[k][j][i]);
+            }
+
+            ucont[k][j][i].z = boundaryFlux;
         }
 
         if(isZeroedCell(k, j, i, meshTag))
@@ -1386,9 +1428,6 @@ PetscErrorCode setBackgroundBC(mesh_ *meshA)
     DMGlobalToLocalBegin(fda, ueqn->Ucont, INSERT_VALUES, ueqn->lUcont);
     DMGlobalToLocalEnd(fda, ueqn->Ucont, INSERT_VALUES, ueqn->lUcont);
 
-    DMGlobalToLocalBegin(fda, ueqn->Ucat, INSERT_VALUES, ueqn->lUcat);
-    DMGlobalToLocalEnd(fda, ueqn->Ucat, INSERT_VALUES, ueqn->lUcat);
-
     return (0);
 }
 
@@ -1397,7 +1436,7 @@ PetscErrorCode setBackgroundBC(mesh_ *meshA)
 PetscErrorCode createAcceptorCellOverset(overset_ *os)
 {
     mesh_         *mesh = os->access->mesh;
-    DM            fda   = mesh->fda;
+    DM            da    = mesh->da, fda = mesh->fda;
     DMDALocalInfo info  = mesh->info;
     PetscInt      xs    = info.xs, xe = info.xs + info.xm;
     PetscInt      ys    = info.ys, ye = info.ys + info.ym;
@@ -1405,6 +1444,8 @@ PetscErrorCode createAcceptorCellOverset(overset_ *os)
     PetscInt      mx    = info.mx, my = info.my, mz = info.mz;
 
     Cmpnts        ***cent;
+    PetscReal     ***meshTag;
+
     PetscMPIInt   rank;
     MPI_Comm_rank(mesh->MESH_COMM, &rank);
 
@@ -1440,6 +1481,46 @@ PetscErrorCode createAcceptorCellOverset(overset_ *os)
     }
 
     DMDAVecRestoreArray(fda, mesh->lCent, &cent);
+
+    // we have to set meshTag to 1 at physical ghost cells here otherwise meshTag is only defined if there is a hole
+    DMDAVecGetArray(da, mesh->meshTag, &meshTag);
+    
+    for (PetscInt k = zs; k < ze; k++)
+    for (PetscInt j = ys; j < ye; j++)
+    for (PetscInt i = xs; i < xe; i++)
+    {
+        if(i==0 && mesh->boundaryU.iLeft == "oversetInterpolate")
+        {
+            meshTag[k][j][i] = 1;
+        }
+        if(i==mx-1 && mesh->boundaryU.iRight == "oversetInterpolate")
+        {
+            meshTag[k][j][i] = 1;
+        }
+        if(j==0 && mesh->boundaryU.jLeft == "oversetInterpolate")
+        {
+            meshTag[k][j][i] = 1;
+        }
+        if(j==my-1 && mesh->boundaryU.jRight == "oversetInterpolate")   
+        {
+            meshTag[k][j][i] = 1;
+        }
+        if(k==0 && mesh->boundaryU.kLeft == "oversetInterpolate")
+        {
+            meshTag[k][j][i] = 1;
+        }
+        if(k==mz-1 && mesh->boundaryU.kRight == "oversetInterpolate")
+        {
+            meshTag[k][j][i] = 1;
+        }
+    }
+    
+    DMDAVecRestoreArray(da, mesh->meshTag, &meshTag);
+
+    DMGlobalToLocalBegin(da, mesh->meshTag, INSERT_VALUES, mesh->lmeshTag);
+    DMGlobalToLocalEnd(da, mesh->meshTag, INSERT_VALUES, mesh->lmeshTag);
+
+
     return 0;
 }
 
@@ -2300,7 +2381,7 @@ PetscErrorCode oversetIbmSearch(ibm_ *ibm)
             // a fluid mesh cell can be inside the bounding box and still not be inside the IBM body due to its shape
             if
             (
-                cent[k][j][i].x > ibBox->xmin
+                   cent[k][j][i].x > ibBox->xmin
                 && cent[k][j][i].x < ibBox->xmax
                 && cent[k][j][i].y > ibBox->ymin
                 && cent[k][j][i].y < ibBox->ymax
@@ -2338,7 +2419,7 @@ PetscErrorCode oversetIbmSearch(ibm_ *ibm)
         DMLocalToLocalBegin(da, mesh->lmeshTag, INSERT_VALUES, mesh->lmeshTag);
         DMLocalToLocalEnd(da, mesh->lmeshTag, INSERT_VALUES, mesh->lmeshTag);
 
-        // set nvert at solid fluid intersection IB Nodes
+        // set meshTag at solid fluid intersection IB Nodes
         DMDAVecGetArray(da, mesh->lmeshTag, &meshTag);
 
         for (k = lzs; k < lze; k++)
@@ -2458,7 +2539,7 @@ PetscErrorCode oversetIbmSearch(ibm_ *ibm)
             gmeshTag[k][j][i] = 1;
         }
     }
-
+    
     DMDAVecRestoreArray(da, mesh->meshTag, &gmeshTag);
 
     DMGlobalToLocalBegin(da, mesh->meshTag, INSERT_VALUES, mesh->lmeshTag);

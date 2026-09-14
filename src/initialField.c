@@ -96,6 +96,7 @@ PetscErrorCode SetInitialField(domain_ *domain)
 
     // save old fields
     VecCopy(domain->ueqn->Ucont, domain->ueqn->Ucont_o);
+    VecCopy(domain->ueqn->Ucat, domain->ueqn->Ucat_o);
 
     if(flags->isTeqnActive)
     {

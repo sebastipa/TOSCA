@@ -43,11 +43,11 @@ struct io_
     word      lastModification;
 
     // catalyst interface
-    PetscReal     timeIntervalCatalyst;
-    PetscReal     startTimeCatalyst;
-    word          outputTypeCatalyst;
-    word          ioTypeCatalyst;           //!< type of catalyst output (generic/script)
-    word          scriptNameCatalyst;        //!< name of input script
+    PetscReal timeIntervalCatalyst;
+    PetscReal startTimeCatalyst;
+    word      outputTypeCatalyst;
+    word      ioTypeCatalyst;                 //!< type of catalyst output (generic/script)
+    word      scriptNameCatalyst;             //!< name of input script
 
     // access database
     access_   *access;

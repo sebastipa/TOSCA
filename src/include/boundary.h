@@ -154,8 +154,6 @@ struct inletFunctions
     inletFunctionTypes *kRight;
 };
 
-#endif
-
 //! \brief Reads boundary conditions for a scalar field
 PetscErrorCode readScalarBC(const word &location, const word &field, scalarBC *bc);
 
@@ -175,7 +173,7 @@ PetscErrorCode SetPeriodicConnectivity(mesh_ *mesh, word &meshFileName);
 PetscErrorCode SetWallModels(ueqn_ *ueqn);
 
 //! \brief Update contravariant fluxes boundary conditions
-PetscErrorCode UpdateContravariantBCs(ueqn_ *ueqn);
+PetscErrorCode UpdateContravariantBCs(ueqn_ *ueqn, PetscInt prestep = 0);
 
 //! \brief Update cartesian boundary conditions
 PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn);
@@ -215,3 +213,5 @@ PetscErrorCode UpdateWallModelsT(teqn_ *teqn);
 
 //! \brief read surface temperature and obhukhov length data 
 PetscErrorCode readSurfaceTempData(Shumann *wm);
+
+#endif

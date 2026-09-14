@@ -92,8 +92,6 @@ struct overset_
     access_ *access;
 };
 
-#endif
-
 //! \brief Initializes overset environment and data structures
 PetscErrorCode InitializeOverset(domain_ *dm);
 
@@ -155,7 +153,7 @@ PetscErrorCode oversetContravariantBC(mesh_ *mesh, PetscInt i, PetscInt j, Petsc
 PetscErrorCode setOversetBC(mesh_ *meshA);
 
 //! \brief Updates contracariant velocity at interpolated faces
-PetscErrorCode setBackgroundBC(mesh_ *meshA);
+PetscErrorCode setBackgroundBC(mesh_ *meshA, PetscInt prestep = 0);
 
 //! \brief DEPRECATED (COMMENTED OUT IN overset.c)
 PetscErrorCode acell1Dcell0Connectivity(mesh_ *meshP, mesh_ *mesh);  
@@ -199,4 +197,4 @@ PetscErrorCode computeOversetIBMElementNormal(ibm_ *ibm);
 //! \brief Perform overset IBM search to find hole cut and the interpolated cells 
 PetscErrorCode oversetIbmSearch(ibm_ *ibm);
 
-
+#endif

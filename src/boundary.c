@@ -128,7 +128,7 @@ PetscErrorCode checkBCsAndSetPatchTypes(mesh_ *mesh)
                                         "inletFunctioniLeft", "inletFunctioniRight", "zeroGradient", "fixedValue",
                                         "periodic", "oversetInterpolate"};
 
-    std::vector<word> pAvailableBC    = {"dirichlet", "neumann", "periodic"};
+    std::vector<word> pAvailableBC    = {"dirichlet", "neumann", "periodic", "oversetInterpolate"};
 
     std::vector<word> wallPatchTypes = {"noSlip", "slip", "velocityWallFunction"};
 
@@ -809,7 +809,7 @@ PetscErrorCode SetPeriodicConnectivity(mesh_ *mesh, word &meshFileName)
 }
 //***************************************************************************************************************//
 
-PetscErrorCode UpdateContravariantBCs(ueqn_ *ueqn)
+PetscErrorCode UpdateContravariantBCs(ueqn_ *ueqn, PetscInt prestep)
 {
     mesh_        *mesh = ueqn->access->mesh;
     clock_       *clock = ueqn->access->clock;
@@ -850,178 +850,218 @@ PetscErrorCode UpdateContravariantBCs(ueqn_ *ueqn)
         DMDAVecGetArray(da, aeqn->lAlpha, &alpha);
     }
 
+    PetscInt periodic_i = mesh->i_periodic + mesh->ii_periodic,
+             periodic_j = mesh->j_periodic + mesh->jj_periodic,
+             periodic_k = mesh->k_periodic + mesh->kk_periodic;
+
     for (k=zs; k<lze; k++)
     {
         for (j=ys; j<lye; j++)
         {
             for (i=xs; i<lxe; i++)
             {
-                PetscReal  boundaryFlux;
-                
-                if(k == 0)
-                {
-                    if(mesh->boundaryU.kLeft == "zeroGradient")
-                    {
-                        boundaryFlux
-                        =
-                        0.5 * (lucat[k+1][j][i].x + lucat[k][j][i].x) * kzet[k][j][i].x +
-                        0.5 * (lucat[k+1][j][i].y + lucat[k][j][i].y) * kzet[k][j][i].y +
-                        0.5 * (lucat[k+1][j][i].z + lucat[k][j][i].z) * kzet[k][j][i].z;
+                PetscReal boundaryFlux;
 
-                        if(boundaryFlux > 0.0)
+                // i faces
+                if(j>0 && k>0 && !periodic_i)
+                {
+                    if(i==0)
+                    {
+                        if(mesh->boundaryU.iLeftPatchType == 1)
                         {
-                            boundaryFlux = 0.0;
+                            ucont[k][j][i].x = 0.0;
+                        }
+                        else
+                        {
+                            if(mesh->boundaryU.iLeft == "zeroGradient")
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j][i], icsi[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k][j][i+1], lucat[k][j][i]), icsi[k][j][i]);
+
+                                if(boundaryFlux > 0.0)
+                                {
+                                    boundaryFlux = 0.0;
+                                }
+                            }
+                            else
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j][i], icsi[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k][j][i+1], lucat[k][j][i]), icsi[k][j][i]);
+                            }
+
+                            ucont[k][j][i].x = boundaryFlux;
                         }
                     }
-                    else if(mesh->boundaryU.kLeftPatchType == 0)
+                    else if(i==mx-2)
                     {
-                        boundaryFlux = nDot(lucat[k][j][i], kzet[k][j][i]);
-                    }
-
-                    ucont[k][j][i].z = boundaryFlux;
-                }
-                // fixedValue-type kRight: ghost node is at k+1
-                if(k == mz-2)
-                {
-                    if(mesh->boundaryU.kRight == "zeroGradient")
-                    {
-                        boundaryFlux
-                        =
-                        0.5 * (lucat[k+1][j][i].x + lucat[k][j][i].x) * kzet[k][j][i].x +
-                        0.5 * (lucat[k+1][j][i].y + lucat[k][j][i].y) * kzet[k][j][i].y +
-                        0.5 * (lucat[k+1][j][i].z + lucat[k][j][i].z) * kzet[k][j][i].z;
-
-                        if(boundaryFlux < 0.0)
+                        if(mesh->boundaryU.iRightPatchType == 1)
                         {
-                            boundaryFlux = 0.0;
+                            ucont[k][j][i].x = 0.0;
+                        }
+                        else
+                        {
+                            if(mesh->boundaryU.iRight == "zeroGradient")
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j][i+1], icsi[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k][j][i+1], lucat[k][j][i]), icsi[k][j][i]);
+
+                                if(boundaryFlux < 0.0)
+                                {
+                                    boundaryFlux = 0.0;
+                                }
+                            }
+                            else
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j][i+1], icsi[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k][j][i+1], lucat[k][j][i]), icsi[k][j][i]);
+                            }
+
+                            ucont[k][j][i].x = boundaryFlux;
+                        }
+                        
+                    }
+                }
+
+                // j faces
+                if(i>0 && k>0 && !periodic_j)
+                {
+                    if(j == 0)
+                    {
+                        if(mesh->boundaryU.jLeftPatchType == 1)
+                        {
+                            ucont[k][j][i].y = 0.0;
+                        }
+                        else
+                        {
+                            if(mesh->boundaryU.jLeft == "zeroGradient")
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j][i], jeta[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k][j+1][i], lucat[k][j][i]), jeta[k][j][i]);
+
+                                if(boundaryFlux > 0.0)
+                                {
+                                    boundaryFlux = 0.0;
+                                }
+                            }
+                            else
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j][i], jeta[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k][j+1][i], lucat[k][j][i]), jeta[k][j][i]);
+                            }
+
+                            ucont[k][j][i].y = boundaryFlux;
                         }
                     }
-                    else if(mesh->boundaryU.kRightPatchType == 0)
+                    else if(j == my-2)
                     {
-                        boundaryFlux = nDot(lucat[k+1][j][i], kzet[k][j][i]);
-                    }
-
-                    ucont[k][j][i].z = boundaryFlux;
-                }
-
-                // fixedValue-type jLeft: ghost node is at j
-                if(j == 0)
-                {
-                    if(mesh->boundaryU.jLeft == "zeroGradient")
-                    {
-                        boundaryFlux
-                        =
-                        0.5 * (lucat[k][j+1][i].x + lucat[k][j][i].x) * jeta[k][j][i].x +
-                        0.5 * (lucat[k][j+1][i].y + lucat[k][j][i].y) * jeta[k][j][i].y +
-                        0.5 * (lucat[k][j+1][i].z + lucat[k][j][i].z) * jeta[k][j][i].z;
-
-                        if(boundaryFlux > 0.0)
+                        if(mesh->boundaryU.jRightPatchType == 1)
                         {
-                            boundaryFlux = 0.0;
+                            ucont[k][j][i].y = 0.0;
+                        }
+                        else
+                        {
+                            if(mesh->boundaryU.jRight == "zeroGradient")
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j+1][i], jeta[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k][j+1][i], lucat[k][j][i]), jeta[k][j][i]);
+
+                                if(boundaryFlux < 0.0)
+                                {
+                                    boundaryFlux = 0.0;
+                                }
+                            }
+                            else
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j+1][i], jeta[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k][j+1][i], lucat[k][j][i]), jeta[k][j][i]);
+                            }
+
+                            ucont[k][j][i].y = boundaryFlux;
                         }
                     }
-                    else if(mesh->boundaryU.jLeftPatchType == 0)
-                    {
-                        boundaryFlux = nDot(lucat[k][j][i], jeta[k][j][i]);
-                    }
-
-                    ucont[k][j][i].y = boundaryFlux;
                 }
-                // fixedValue-type jRight: ghost node is at j+1
-                if(j == my-2)
-                {
-                    if(mesh->boundaryU.jRight == "zeroGradient")
-                    {
-                        boundaryFlux
-                        =
-                        0.5 * (lucat[k][j+1][i].x + lucat[k][j][i].x) * jeta[k][j][i].x +
-                        0.5 * (lucat[k][j+1][i].y + lucat[k][j][i].y) * jeta[k][j][i].y +
-                        0.5 * (lucat[k][j+1][i].z + lucat[k][j][i].z) * jeta[k][j][i].z;
 
-                        if(boundaryFlux < 0.0)
+                // k faces
+                if(i>0 && j>0 && !periodic_k)
+                {
+                    if(k == 0)
+                    {
+                        if(mesh->boundaryU.kLeftPatchType == 1)
                         {
-                            boundaryFlux = 0.0;
+                            ucont[k][j][i].z = 0.0;
+                        }
+                        else
+                        {
+                            if(mesh->boundaryU.kLeft == "zeroGradient")
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j][i], kzet[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k+1][j][i], lucat[k][j][i]), kzet[k][j][i]);
+
+                                if(boundaryFlux > 0.0)
+                                {
+                                    boundaryFlux = 0.0;
+                                }
+                            }
+                            else
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k][j][i], kzet[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k+1][j][i], lucat[k][j][i]), kzet[k][j][i]);
+                            }
+
+                            ucont[k][j][i].z = boundaryFlux;
                         }
                     }
-                    else if(mesh->boundaryU.jRightPatchType == 0)
+                    else if(k == mz-2)
                     {
-                        boundaryFlux = nDot(lucat[k][j+1][i], jeta[k][j][i]);
-                    }
-
-                    ucont[k][j][i].y = boundaryFlux;
-                }
-
-                // fixedValue-type iLeft: ghost node is at i
-                if(i == 0)
-                {
-                    if(mesh->boundaryU.iLeft == "zeroGradient")
-                    {
-                        boundaryFlux
-                        =
-                        0.5 * (lucat[k][j][i+1].x + lucat[k][j][i].x) * icsi[k][j][i].x +
-                        0.5 * (lucat[k][j][i+1].y + lucat[k][j][i].y) * icsi[k][j][i].y +
-                        0.5 * (lucat[k][j][i+1].z + lucat[k][j][i].z) * icsi[k][j][i].z;
-
-                        if(boundaryFlux > 0.0)
+                        if(mesh->boundaryU.kRightPatchType == 1)
                         {
-                            boundaryFlux = 0.0;
+                            ucont[k][j][i].z = 0.0;
+                        }
+                        else
+                        {
+                            if(mesh->boundaryU.kRight == "zeroGradient")
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k+1][j][i], kzet[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k+1][j][i], lucat[k][j][i]), kzet[k][j][i]);
+
+                                if(boundaryFlux < 0.0)
+                                {
+                                    boundaryFlux = 0.0;
+                                }
+                            }
+                            else
+                            {
+                                if(prestep)
+                                    boundaryFlux = nDot(lucat[k+1][j][i], kzet[k][j][i]);
+                                else
+                                    boundaryFlux = nDot(centralVec(lucat[k+1][j][i], lucat[k][j][i]), kzet[k][j][i]);
+                            }
+
+                            ucont[k][j][i].z = boundaryFlux;
                         }
                     }
-                    else if(mesh->boundaryU.iLeftPatchType == 0)
-                    {
-                        boundaryFlux = nDot(lucat[k][j][i], icsi[k][j][i]);
-                    }
-
-                    ucont[k][j][i].x = boundaryFlux;
-                }
-                // fixedValue-type iRight: ghost node is at i+1
-                if(i == mx-2)
-                {
-                    if(mesh->boundaryU.iRight == "zeroGradient")
-                    {
-                        boundaryFlux
-                        =
-                        0.5 * (lucat[k][j][i+1].x + lucat[k][j][i].x) * icsi[k][j][i].x +
-                        0.5 * (lucat[k][j][i+1].y + lucat[k][j][i].y) * icsi[k][j][i].y +
-                        0.5 * (lucat[k][j][i+1].z + lucat[k][j][i].z) * icsi[k][j][i].z;
-
-                        if(boundaryFlux < 0.0)
-                        {
-                            boundaryFlux = 0.0;
-                        }
-                    }
-                    else if(mesh->boundaryU.iRightPatchType == 0)
-                    {
-                        boundaryFlux = nDot(lucat[k][j][i+1], icsi[k][j][i]);
-                    }
-
-                    ucont[k][j][i].x = boundaryFlux;
-                }
-
-                // no penetration type: set velocity at the boundary faces to zero
-                if
-                (
-                    (mesh->boundaryU.iLeftPatchType == 1 && i==0) || 
-                    (mesh->boundaryU.iRightPatchType == 1 && i==mx-2) 
-                )
-                {
-                    ucont[k][j][i].x = 0.0;
-                }
-                if
-                (
-                    (mesh->boundaryU.jLeftPatchType == 1 && j==0) || 
-                    (mesh->boundaryU.jRightPatchType == 1 && j==my-2) 
-                )
-                {
-                    ucont[k][j][i].y = 0.0;
-                }
-                if
-                (
-                    (mesh->boundaryU.kLeftPatchType == 1 && k==0) || 
-                    (mesh->boundaryU.kRightPatchType == 1 && k==mz-2) 
-                )
-                {
-                    ucont[k][j][i].z = 0.0;
                 }
             }
         }
@@ -1041,6 +1081,9 @@ PetscErrorCode UpdateContravariantBCs(ueqn_ *ueqn)
     {
         DMDAVecRestoreArray(da, aeqn->lAlpha, &alpha);
     }
+
+    DMGlobalToLocalBegin(mesh->fda, ueqn->Ucont, INSERT_VALUES, ueqn->lUcont);
+    DMGlobalToLocalEnd  (mesh->fda, ueqn->Ucont, INSERT_VALUES, ueqn->lUcont);
 
     // reset periodic face fluxes and scatter
     resetFacePeriodicFluxesVector(mesh, ueqn->Ucont, ueqn->lUcont, "globalToLocal");
@@ -1070,7 +1113,7 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
 
     PetscReal     ***aj, ***iaj, ***alpha;
     PetscReal     ***nvert, ***ustar, ***meshTag;
-    Cmpnts        ***ucat,  ***lucat,
+    Cmpnts        ***ucat,  ***lucat,  ***ucat_o,
                   ***lucont;
 
     PetscMPIInt   rank;
@@ -1081,6 +1124,9 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
     lxs = xs; lxe = xe; if (xs==0) lxs = xs+1; if (xe==mx) lxe = xe-1;
     lys = ys; lye = ye; if (ys==0) lys = ys+1; if (ye==my) lye = ye-1;
     lzs = zs; lze = ze; if (zs==0) lzs = zs+1; if (ze==mz) lze = ze-1;
+
+    // determine if we passed the first time step 
+    PetscReal pastFirstStep = (clock->it > 0) ? 1.0 : 0.0;
 
     // initialize random number generator
     srand(time(NULL));
@@ -1100,6 +1146,7 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
     DMDAVecGetArray(da,  mesh->lmeshTag, &meshTag);
 
     DMDAVecGetArray(fda, ueqn->Ucat,  &ucat);
+    DMDAVecGetArray(fda, ueqn->Ucat_o,  &ucat_o);
     DMDAVecGetArray(fda, ueqn->lUcat,  &lucat);
     DMDAVecGetArray(fda, ueqn->lUcont,  &lucont);
     DMDAVecGetArray(da,  ueqn->lUstar, &ustar);
@@ -2141,7 +2188,6 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
 
                     // check IBM and eventually set to zero
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k][j][i-1],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k][j][i-1],0);
                 }
 
@@ -2170,7 +2216,6 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
 
                     // check IBM and eventually set to zero
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k][j][i+1],0.0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k][j][i+1],0.0);
 
                 }
@@ -2200,7 +2245,6 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
 
                     // check IBM and eventually set to zero
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k][j-1][i],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k][j-1][i],0);
 
                 }
@@ -2230,7 +2274,6 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
 
                     // check IBM and eventually set to zero
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k][j+1][i],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k][j+1][i],0);
 
                 }
@@ -2260,7 +2303,6 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
 
                     // check IBM and eventually set to zero
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k-1][j][i],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k-1][j][i],0);
 
                 }
@@ -2290,7 +2332,6 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
 
                     // check IBM and eventually set to zero
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k+1][j][i],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k+1][j][i],0);
 
                 }
@@ -2340,76 +2381,63 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
                 // outflow (zero gradient) in X left boundary
                 if(mesh->boundaryU.iLeft=="zeroGradient" && i==1)
                 {
-                    ucat[k][j][i-1].x = 2*lucat[k][j][i].x - lucat[k][j][i+1].x;
-                    ucat[k][j][i-1].y = 2*lucat[k][j][i].y - lucat[k][j][i+1].y;
-                    ucat[k][j][i-1].z = 2*lucat[k][j][i].z - lucat[k][j][i+1].z;
+                    ucat[k][j][i-1].x = lucat[k][j][i].x + (lucat[k][j][i].x - ucat_o[k][j][i].x) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k][j][i-1].y = lucat[k][j][i].y + (lucat[k][j][i].y - ucat_o[k][j][i].y) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k][j][i-1].z = lucat[k][j][i].z + (lucat[k][j][i].z - ucat_o[k][j][i].z) * clock->dt/clock->dtOld * pastFirstStep;
 
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k][j][i-1],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k][j][i-1],0);
-
                 }
                 // outflow (zero gradient) in X right boundary
                 if (mesh->boundaryU.iRight=="zeroGradient" && i==mx-2)
                 {
-                    ucat[k][j][i+1].x = 2*lucat[k][j][i].x - lucat[k][j][i-1].x;
-                    ucat[k][j][i+1].y = 2*lucat[k][j][i].y - lucat[k][j][i-1].y;
-                    ucat[k][j][i+1].z = 2*lucat[k][j][i].z - lucat[k][j][i-1].z;
+                    ucat[k][j][i+1].x = lucat[k][j][i].x + (lucat[k][j][i].x - ucat_o[k][j][i].x) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k][j][i+1].y = lucat[k][j][i].y + (lucat[k][j][i].y - ucat_o[k][j][i].y) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k][j][i+1].z = lucat[k][j][i].z + (lucat[k][j][i].z - ucat_o[k][j][i].z) * clock->dt/clock->dtOld * pastFirstStep;
 
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k][j][i+1],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k][j][i+1],0);
-
                 }
                 // outflow (zero gradient) in Y left boundary
                 if (mesh->boundaryU.jLeft=="zeroGradient" && j==1)
                 {
-                    ucat[k][j-1][i].x = 2*lucat[k][j][i].x - lucat[k][j+1][i].x;
-                    ucat[k][j-1][i].y = 2*lucat[k][j][i].y - lucat[k][j+1][i].y;
-                    ucat[k][j-1][i].z = 2*lucat[k][j][i].z - lucat[k][j+1][i].z;
+                    ucat[k][j-1][i].x = lucat[k][j][i].x + (lucat[k][j][i].x - ucat_o[k][j][i].x) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k][j-1][i].y = lucat[k][j][i].y + (lucat[k][j][i].y - ucat_o[k][j][i].y) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k][j-1][i].z = lucat[k][j][i].z + (lucat[k][j][i].z - ucat_o[k][j][i].z) * clock->dt/clock->dtOld * pastFirstStep;
 
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k][j-1][i],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k][j-1][i],0);
-
                 }
                 // outflow (zero gradient) in Y right boundary
                 if (mesh->boundaryU.jRight=="zeroGradient" && j==my-2)
                 {
-                    ucat[k][j+1][i].x = 2*lucat[k][j][i].x - lucat[k][j-1][i].x;
-                    ucat[k][j+1][i].y = 2*lucat[k][j][i].y - lucat[k][j-1][i].y;
-                    ucat[k][j+1][i].z = 2*lucat[k][j][i].z - lucat[k][j-1][i].z;
+                    ucat[k][j+1][i].x = lucat[k][j][i].x + (lucat[k][j][i].x - ucat_o[k][j][i].x) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k][j+1][i].y = lucat[k][j][i].y + (lucat[k][j][i].y - ucat_o[k][j][i].y) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k][j+1][i].z = lucat[k][j][i].z + (lucat[k][j][i].z - ucat_o[k][j][i].z) * clock->dt/clock->dtOld * pastFirstStep;
 
 
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k][j+1][i],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k][j+1][i],0);
-
                 }
                 // outflow (zero gradient) in Z left boundary
                 if (mesh->boundaryU.kLeft=="zeroGradient" && k==1)
                 {
-                    ucat[k-1][j][i].x = 2*lucat[k][j][i].x - lucat[k+1][j][i].x;
-                    ucat[k-1][j][i].y = 2*lucat[k][j][i].y - lucat[k+1][j][i].y;
-                    ucat[k-1][j][i].z = 2*lucat[k][j][i].z - lucat[k+1][j][i].z;
-
+                    ucat[k-1][j][i].x = lucat[k][j][i].x + (lucat[k][j][i].x - ucat_o[k][j][i].x) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k-1][j][i].y = lucat[k][j][i].y + (lucat[k][j][i].y - ucat_o[k][j][i].y) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k-1][j][i].z = lucat[k][j][i].z + (lucat[k][j][i].z - ucat_o[k][j][i].z) * clock->dt/clock->dtOld * pastFirstStep;
 
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k-1][j][i],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k-1][j][i],0);
-
                 }
                 // outflow (zero gradient) in Z right boundary
                 if (mesh->boundaryU.kRight=="zeroGradient" && k==mz-2)
                 {
-                    ucat[k+1][j][i].x = 2*lucat[k][j][i].x - lucat[k-1][j][i].x;
-                    ucat[k+1][j][i].y = 2*lucat[k][j][i].y - lucat[k-1][j][i].y;
-                    ucat[k+1][j][i].z = 2*lucat[k][j][i].z - lucat[k-1][j][i].z;
+                    ucat[k+1][j][i].x = lucat[k][j][i].x + (lucat[k][j][i].x - ucat_o[k][j][i].x) * clock->dt/clock->dtOld * pastFirstStep;
+                    ucat[k+1][j][i].y = lucat[k][j][i].y + (lucat[k][j][i].y - ucat_o[k][j][i].y) * clock->dt/clock->dtOld * pastFirstStep;;
+                    ucat[k+1][j][i].z = lucat[k][j][i].z + (lucat[k][j][i].z - ucat_o[k][j][i].z) * clock->dt/clock->dtOld * pastFirstStep;
 
                     if(isIBMCell(k,j,i,nvert)) mSetValue(ucat[k+1][j][i],0);
-
                     if(isOversetCell(k,j,i,meshTag)) mSetValue(ucat[k+1][j][i],0);
-
                 }
             }
         }
@@ -2429,6 +2457,7 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
 
     DMDAVecRestoreArray(fda, ueqn->Ucat,  &ucat);
     DMDAVecRestoreArray(fda, ueqn->lUcat,  &lucat);
+    DMDAVecRestoreArray(fda, ueqn->Ucat_o,  &ucat_o);
     DMDAVecRestoreArray(fda, ueqn->lUcont,  &lucont);
 
     DMDAVecRestoreArray(da, ueqn->lUstar, &ustar);
@@ -2437,6 +2466,9 @@ PetscErrorCode UpdateCartesianBCs(ueqn_ *ueqn)
     {
         DMDAVecRestoreArray(da, aeqn->lAlpha, &alpha);
     }
+
+    DMGlobalToLocalBegin(mesh->fda, ueqn->Ucat, INSERT_VALUES, ueqn->lUcat);
+    DMGlobalToLocalEnd  (mesh->fda, ueqn->Ucat, INSERT_VALUES, ueqn->lUcat);
     
     // reset cartesian periodic cell values and scatter
     resetCellPeriodicFluxes(mesh, ueqn->Ucat, ueqn->lUcat, "vector", "globalToLocal");
@@ -3970,7 +4002,7 @@ PetscErrorCode UpdatePhiBCs(peqn_ *peqn)
     PetscInt      lxs, lxe, lys, lye, lzs, lze;
     PetscInt      i, j, k;
 
-    PetscReal     ***phi, ***lphi;
+    PetscReal     ***phi, ***lphi, ***meshTag;
 
     lxs = xs; lxe = xe; if (xs==0) lxs = xs+1; if (xe==mx) lxe = xe-1;
     lys = ys; lye = ye; if (ys==0) lys = ys+1; if (ye==my) lye = ye-1;
@@ -3980,6 +4012,7 @@ PetscErrorCode UpdatePhiBCs(peqn_ *peqn)
              periodic_j = mesh->j_periodic + mesh->jj_periodic,
              periodic_k = mesh->k_periodic + mesh->kk_periodic;
 
+    DMDAVecGetArray(da, mesh->lmeshTag, &meshTag);
     DMDAVecGetArray(da, peqn->lPhi, &lphi);
     DMDAVecGetArray(da, peqn->Phi, &phi);
 
@@ -3993,42 +4026,48 @@ PetscErrorCode UpdatePhiBCs(peqn_ *peqn)
 
                 if(!periodic_i)
                 {
-                    if(i==0 && mesh->boundaryU.iLeft != "oversetInterpolate")
+                    if(i==0)
                     {
-                        if(mesh->boundaryP.iLeft=="dirichlet")  phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.iLeft == "oversetInterpolate") {}
+                        else if(mesh->boundaryP.iLeft=="dirichlet")  phi[k][j][i] = 0.0;
                         else                                    a=1, flag=1;
                     }
-                    if(i==mx-1 && mesh->boundaryU.iRight != "oversetInterpolate")
+                    if(i==mx-1)
                     {
-                        if(mesh->boundaryP.iRight=="dirichlet") phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.iRight == "oversetInterpolate") {}
+                        else if(mesh->boundaryP.iRight=="dirichlet") phi[k][j][i] = 0.0;
                         else                                    a=mx-2, flag=1;
                     }
                 }
 
                 if(!periodic_j)
                 {
-                    if(j==0 && mesh->boundaryU.jLeft != "oversetInterpolate")
+                    if(j==0)
                     {
-                        if(mesh->boundaryP.jLeft=="dirichlet")  phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.jLeft == "oversetInterpolate") {}
+                        else if(mesh->boundaryP.jLeft=="dirichlet")  phi[k][j][i] = 0.0;
                         else                                    b=1, flag=1;
                     }
-                    if(j==my-1 && mesh->boundaryU.jRight != "oversetInterpolate")
+                    if(j==my-1)
                     {
-                        if(mesh->boundaryP.jRight=="dirichlet") phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.jRight == "oversetInterpolate") {}
+                        else if(mesh->boundaryP.jRight=="dirichlet") phi[k][j][i] = 0.0;
                         else                                    b=my-2, flag=1;
                     }
                 }
                 
                 if(!periodic_k)
                 {
-                    if(k==0 && mesh->boundaryU.kLeft != "oversetInterpolate")
+                    if(k==0)
                     {
-                        if(mesh->boundaryP.kLeft=="dirichlet")  phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.kLeft == "oversetInterpolate") {}
+                        else if(mesh->boundaryP.kLeft=="dirichlet")  phi[k][j][i] = 0.0;
                         else                                    c=1, flag=1;
                     }
-                    if(k==mz-1 && mesh->boundaryU.kRight != "oversetInterpolate")
+                    if(k==mz-1)
                     {
-                        if(mesh->boundaryP.kRight=="dirichlet") phi[k][j][i] = 0.0;
+                        if(mesh->boundaryP.kRight == "oversetInterpolate") {}
+                        else if(mesh->boundaryP.kRight=="dirichlet") phi[k][j][i] = 0.0;
                         else                                    c=mz-2, flag=1;
                     }
                 }
@@ -4041,8 +4080,12 @@ PetscErrorCode UpdatePhiBCs(peqn_ *peqn)
         }
     }
 
+    DMDAVecRestoreArray(da, mesh->lmeshTag, &meshTag);
     DMDAVecRestoreArray(da, peqn->lPhi, &lphi);
     DMDAVecRestoreArray(da, peqn->Phi, &phi);
+
+    DMGlobalToLocalBegin(da, peqn->Phi, INSERT_VALUES, peqn->lPhi);
+    DMGlobalToLocalEnd  (da, peqn->Phi, INSERT_VALUES, peqn->lPhi);
 
     // reset periodic cell fluxes and scatter
     resetCellPeriodicFluxes(mesh, peqn->Phi, peqn->lPhi, "scalar", "globalToLocal");

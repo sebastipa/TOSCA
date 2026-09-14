@@ -703,13 +703,13 @@ PetscErrorCode readFields(domain_ *domain, PetscReal timeValue)
 
     }
 
-    if(io->buoyancy && flags->isAblActive)
+    if(io->buoyancy && flags->isAblActive && flags->isTeqnActive)
     {
         // open file to check the existence, then read it with PETSc
         FILE *fp;
 
         // coriolis force
-        field = "/buoyancy";
+        field = "/ghGradRhoK";
         fileName = location + field;
         fp=fopen(fileName.c_str(), "r");
 
@@ -717,9 +717,9 @@ PetscErrorCode readFields(domain_ *domain, PetscReal timeValue)
         {
             fclose(fp);
 
-            PetscPrintf(mesh->MESH_COMM, "Reading buoyancy...\n");
+            PetscPrintf(mesh->MESH_COMM, "Reading ghGradRhoK...\n");
             PetscViewerBinaryOpen(mesh->MESH_COMM, fileName.c_str(), FILE_MODE_READ, &viewer);
-            VecLoad(ueqn->bTheta,viewer);
+            VecLoad(ueqn->access->teqn->lGradRhoK,viewer);
             PetscViewerDestroy(&viewer);
         }
 
@@ -2487,10 +2487,10 @@ PetscErrorCode writeFields(io_ *io)
         }
 
         // write buoyancy
-        if(io->buoyancy && flags->isAblActive)
+        if(io->buoyancy && flags->isAblActive && flags->isTeqnActive)
         {
-            fieldName = timeName + "/buoyancy";
-            writeBinaryField(mesh->MESH_COMM, ueqn->bTheta, fieldName.c_str());
+            fieldName = timeName + "/ghGradRhoK";
+            writeBinaryField(mesh->MESH_COMM, ueqn->access->teqn->lGradRhoK, fieldName.c_str());
             MPI_Barrier(mesh->MESH_COMM);
         }
 
