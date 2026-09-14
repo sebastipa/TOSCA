@@ -101,13 +101,11 @@ PetscErrorCode concurrentPrecursorInitialize(abl_ *abl)
     precursor->domain = new domain_;
     domain_    *domain    = precursor->domain;
 
-    // copy simulation physical constants
-    domain->constants.Pr    = abl->access->constants->Pr;
-    domain->constants.nu    = abl->access->constants->nu;
-    domain->constants.rho   = abl->access->constants->rho;
-
     // set solution flags
     SetSolutionFlagsPrecursor(domain);
+
+    // read physical constants
+    ReadPhysicalConstants(domain);
 
     // set simulation info
     SetSimulationInfo(&(domain->info));
@@ -936,105 +934,134 @@ PetscErrorCode concurrentPrecursorSolve(abl_ *abl)
             SetInitialFieldPrecursor(abl);
         }
 
-        if(domain->flags.isIBMActive)
+        // **** SOLVE MOMENTUM EQUATION ****
         {
-            UpdateIBM(domain->ibm);
-        }
+            if(domain->flags.isIBMActive)
+            {
+                UpdateIBM(domain->ibm);
+            }
 
-        // create old fields
-        VecCopy(domain->ueqn->Ucont, domain->ueqn->Ucont_o);
+            // update cartesian BC
+            UpdateCartesianBCs(domain->ueqn);
 
-        if(domain->flags.isTeqnActive)
-        {
-            VecCopy(domain->teqn->Tmprt, domain->teqn->Tmprt_o);
-            UpdateWallModelsT(domain->teqn);
+            // update contravariant BC
+            UpdateContravariantBCs(domain->ueqn, 1); 
 
-            if(domain->teqn->pTildeFormulation)
+            // create old fields
+            VecCopy(domain->ueqn->Ucont, domain->ueqn->Ucont_o);
+            VecCopy(domain->ueqn->Ucat,  domain->ueqn->Ucat_o);
+
+            // update flux limiter
+            if(domain->ueqn->centralUpwindDiv || domain->ueqn->centralUpwindWDiv || domain->flags.isTeqnActive)
+            {
+                UpdateFluxLimiter(domain->ueqn);
+            }
+
+            // update SGS models
+            if(domain->flags.isLesActive)
+            {
+                UpdateCs (domain->les);
+                UpdateNut(domain->les);
+                UpdateWallModelsU(domain->ueqn);
+
+                if(domain->flags.isIBMActive)
+                {
+                    if(domain->ibm->wallShearOn)
+                    {
+                        findIBMWallShearChester(domain->ibm);
+                    }
+                }
+            }
+
+            // correct damping layers
+            if(domain->flags.isXDampingActive || domain->flags.isZDampingActive)
+            {
+                correctDampingSources(domain->ueqn);
+            }
+
+            if(domain->flags.isAblActive)
+            {
+                if(domain->abl->controllerActive)
+                {
+                    CorrectSourceTerms(domain->ueqn, 1);
+                }
+                if(domain->abl->controllerActiveT && domain->flags.isTeqnActive)
+                {
+                    CorrectSourceTermsT(domain->teqn, 1);
+                }
+            }
+
+            /*
+            GRADIENTS ARE MOVED INTO POISSON SOLVE (will be removed in future versions)
+
+            // compute pressure gradient term
+            if(domain->ueqn->central4Div)
+            {
+                GradP4thOrder(domain->peqn);
+            }
+            else 
+            {
+                GradP(domain->peqn);
+            }
+            */
+
+            if(domain->flags.isTeqnActive)
             {
                 ghGradRhoK(domain->teqn);
             }
 
-            Buoyancy(domain->ueqn, 1.0);
+            // Predictor Step
+            SolveUEqn(domain->ueqn);
+
+            // Pressure Correction
+            SolvePEqn(domain->peqn);
+
+            // transform contravariant to cartesian
+            contravariantToCartesian(domain->ueqn);
         }
 
-        if(domain->ueqn->centralUpwindDiv || domain->ueqn->centralUpwindWDiv || domain->flags.isTeqnActive)
-        {
-            UpdateFluxLimiter(domain->ueqn);
-        }
-
-        if(domain->flags.isLesActive)
-        {
-            UpdateCs (domain->les);
-            UpdateNut(domain->les);
-            UpdateWallModelsU(domain->ueqn);
-
-            if(domain->flags.isIBMActive)
-            {
-                if(domain->ibm->wallShearOn)
-                {
-                    findIBMWallShearChester(domain->ibm);
-                }
-            }
-        }
-
-        if(domain->flags.isXDampingActive || domain->flags.isZDampingActive)
-        {
-            correctDampingSources(domain->ueqn);
-        }
-
-        if(domain->flags.isAblActive)
-        {
-            if(domain->abl->controllerActive)
-            {
-                CorrectSourceTerms(domain->ueqn, 1);
-            }
-            if(domain->abl->controllerActiveT && domain->flags.isTeqnActive)
-            {
-                CorrectSourceTermsT(domain->teqn, 1);
-            }
-        }
-
-        // compute pressure gradient term
-        if(domain->ueqn->central4Div)
-        {
-            GradP4thOrder(domain->peqn);
-        }
-        else 
-        {
-            GradP(domain->peqn);
-        }
-
-        // Predictor Step
-        SolveUEqn(domain->ueqn);
-
-        // Pressure Correction
-        SolvePEqn(domain->peqn);
-
-        // transform contravariant to cartesian
-        contravariantToCartesian(domain->ueqn);
-
-        // temperature step
+        // **** SOLVE POT. TEMPERATURE EQUATION ****
         if(domain->flags.isTeqnActive)
         {
+
+            // update temperature BC
+            UpdateTemperatureBCs(domain->teqn);
+            
+            if(domain->teqn->ddtScheme == "BDF2")
+            {
+                VecCopy(domain->teqn->Tmprt_o, domain->teqn->Tmprt_oo); 
+                VecCopy(domain->teqn->Tmprt, domain->teqn->Tmprt_o);
+            }
+            else
+            {
+                VecCopy(domain->teqn->Tmprt, domain->teqn->Tmprt_o);
+            }
+
+            // update SGS fields 
             UpdateCsk(domain->les);
             UpdatekT(domain->les);
+
+            // update wall models
             UpdateWallModelsT(domain->teqn);
+
+            // advance temperature to n+1
             SolveTEqn(domain->teqn);
         }
 
         MPI_Barrier(domain->mesh->MESH_COMM);
 
-        // print time step continuity errors (slower)
-        // ContinuityErrors(domain->peqn);
-
-        // print time step continuity errors (optimized)
-        ContinuityErrorsOptimized(domain->peqn);
+        // **** CHECK CONTINUITY ERRORS ****
+        {
+            // print time step continuity errors (slower)
+                //ContinuityErrors(domain->peqn);
+        
+            // print time step continuity errors (optimized)
+            ContinuityErrorsOptimized(domain->peqn);
+        }
 
         // save momentum right hand side
         if(domain->ueqn->ddtScheme=="CN")
         {
-            VecSet(domain->ueqn->Rhs_o, 0.0);
-
             if(domain->flags.isIBMActive)
             {
 
@@ -1084,24 +1111,15 @@ PetscErrorCode concurrentPrecursorSolve(abl_ *abl)
 
                 UpdateImmersedBCs(domain->ibm);
             }
+
+            VecSet(domain->ueqn->Rhs_o, 0.0);
             FormU (domain->ueqn, domain->ueqn->Rhs_o, 1.0, PETSC_FALSE);
         }
-
-        if(domain->flags.isTeqnActive)
-        {
-            UpdateTemperatureBCs(domain->teqn);
-        }
-
-        // update cartesian BC
-        UpdateCartesianBCs(domain->ueqn);
-
-        // update contravariant BC
-        UpdateContravariantBCs(domain->ueqn);
 
         WriteAcquisition(domain);
     }
 
-    //save source term from precursor to successor domain
+    // save source term from precursor to successor domain
     if(abl->controllerActive && abl->controllerAction == "read" && abl->controllerType=="timeSeriesFromPrecursor")
     {
         saveSourcePrecursor2Successor(domain->abl, abl);
@@ -1126,12 +1144,14 @@ PetscErrorCode SetBoundaryConditionsPrecursor(mesh_ *mesh)
     word location = "./boundary/" + mesh->meshName + "/";
 
     // read U boundary conditions
-    readVectorBC(location, "U", &(mesh->boundaryU));
-
-    if(flags->isPrecursorSpinUp)
     {
-        mesh->boundaryU.kLeft    = "inletFunction";
-        mesh->boundaryU.kRight   = "zeroGradient" ;
+        readVectorBC(location, "U", &(mesh->boundaryU));
+
+        if(flags->isPrecursorSpinUp)
+        {
+            mesh->boundaryU.kLeft    = "inletFunction";
+            mesh->boundaryU.kRight   = "zeroGradient" ;
+        }
     }
 
     // read nut boundary conditions
@@ -1155,6 +1175,29 @@ PetscErrorCode SetBoundaryConditionsPrecursor(mesh_ *mesh)
         {
             mesh->boundaryT.kLeft    = "inletFunction";
             mesh->boundaryT.kRight   = "zeroGradient" ;
+        }
+    }
+
+    // read alpha water boundary conditions
+    if (mesh->access->flags->isAeqnActive)
+    {
+        readScalarBC(location, "AlphaWater", &(mesh->boundaryA));
+
+        if(flags->isPrecursorSpinUp)
+        {
+            mesh->boundaryA.kLeft    = "inletFunction";
+            mesh->boundaryA.kRight   = "zeroGradient" ;
+        }
+    }
+
+    // read pressure (phi) boundary conditions
+    {
+        readScalarBC(location, "p", &(mesh->boundaryP));
+
+        if(flags->isPrecursorSpinUp)
+        {
+            mesh->boundaryP.kLeft    = "neumann";
+            mesh->boundaryP.kRight   = "neumann" ;
         }
     }
 

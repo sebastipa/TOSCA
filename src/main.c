@@ -49,7 +49,6 @@ int main(int argc, char **argv)
     }
 
     PetscPrintf(PETSC_COMM_WORLD, "\nStarting time loop:\n");
-    PetscPrintf(PETSC_COMM_WORLD, "******************************************************************\n\n");
 
     while(clock.endTime - clock.time > 1e-10)
     {
@@ -63,17 +62,20 @@ int main(int argc, char **argv)
 
         setRunTimeWrite(domain);
 
-        for(PetscInt d=0; d<info.nDomains; d++)
+        if(flags.isAeqnActive)
         {
-            if(flags.isOversetActive)
-            PetscPrintf(PETSC_COMM_WORLD, "\nDomain: %ld\n\n", *(domain[d].access.domainID));
+            PetscPrintf(PETSC_COMM_WORLD, "Alpha-Water Predictor Step\n");
+            
+            for(PetscInt d=0; d<info.nDomains; d++)
+            {
+                if(flags.isOversetActive)
+                PetscPrintf(PETSC_COMM_WORLD, "\nDomain: %ld\n\n", *(domain[d].access.domainID));
 
-            // locally copy this domain flags
-            flags = domain[d].flags;
+                // locally copy this domain flags
+                flags = domain[d].flags;
 
-            // **** SOLVE ALPHA-WATER EQUATION ****
-            if(flags.isAeqnActive)
-            {                
+                // **** SOLVE ALPHA-WATER EQUATION ****
+                            
                 // Note: velocity BCs are not updated yet otherwise they would break continuity
                 // (apart from IBM)
 
@@ -135,6 +137,21 @@ int main(int argc, char **argv)
                 // compute density gradient
                 GradRho(domain[d].aeqn);
             }
+        }
+
+        // perform overset interpolation
+        if(flags.isOversetActive)
+        {
+            UpdateOversetInterpolation(domain);
+        }
+
+        for(PetscInt d=0; d<info.nDomains; d++)
+        {
+            if(flags.isOversetActive)
+            PetscPrintf(PETSC_COMM_WORLD, "\nDomain: %ld\n\n", *(domain[d].access.domainID));
+
+            // locally copy this domain flags
+            flags = domain[d].flags;
 
             // **** SOLVE MOMENTUM EQUATION ****
             {
@@ -148,16 +165,11 @@ int main(int argc, char **argv)
                 UpdateCartesianBCs(domain[d].ueqn);
 
                 // update contravariant BC
-                UpdateContravariantBCs(domain[d].ueqn);
-
-                // perform overset interpolation
-                if(flags.isOversetActive)
-                {
-                    UpdateOversetInterpolation(domain);
-                }
+                UpdateContravariantBCs(domain[d].ueqn, 1);
 
                 // save velocity at old time step
                 VecCopy(domain[d].ueqn->Ucont, domain[d].ueqn->Ucont_o);
+                VecCopy(domain[d].ueqn->Ucat,  domain[d].ueqn->Ucat_o);
 
                 // update flux limiter
                 if(domain[d].ueqn->centralUpwindDiv || domain[d].ueqn->centralUpwindWDiv)
@@ -206,6 +218,9 @@ int main(int argc, char **argv)
                     UpdateWindTurbines(domain[d].farm);
                 }
 
+                /*
+                GRADIENTS ARE MOVED INTO POISSON SOLVE (will be removed in future versions)
+
                 // compute pressure gradient term
                 if(domain[d].ueqn->central4Div)
                 {
@@ -215,6 +230,7 @@ int main(int argc, char **argv)
                 {
                     GradP(domain[d].peqn);
                 }
+                */
 
                 // update y-damping layer processor mapping 
                 if(flags.isYDampingActive)
@@ -225,20 +241,7 @@ int main(int argc, char **argv)
                 // buoyancy term
                 if(flags.isTeqnActive)
                 {
-                    // save old buoyancy term for AB2 formulation
-                    if(clock.it > clock.itStart)
-                    {
-                        if(domain[d].teqn->pTildeFormulation)
-                            VecCopy(domain[d].teqn->ghGradRhok, domain[d].teqn->ghGradRhok_o);
-                        else
-                            VecCopy(domain[d].ueqn->bTheta, domain[d].ueqn->bTheta_o);
-                    }
-
-                    // compute new buoyancy term
-                    if(domain[d].teqn->pTildeFormulation)
-                        ghGradRhoK(domain[d].teqn);
-                    else
-                        Buoyancy(domain[d].ueqn, 1.0);
+                    ghGradRhoK(domain[d].teqn);
                 }
 
                 // solve the momentum equation
@@ -288,7 +291,7 @@ int main(int argc, char **argv)
             // **** CHECK CONTINUITY ERRORS ****
             {
                 // print time step continuity errors (slower)
-                // ContinuityErrors(domain[d].peqn);
+                //ContinuityErrors(domain[d].peqn);
 
                 // print time step continuity errors (optimized)
                 ContinuityErrorsOptimized(domain[d].peqn);
@@ -370,7 +373,7 @@ int main(int argc, char **argv)
         }
 
         // **** SYNC PRESSURE ACROSS DOMAINS ****
-        SyncPressureAcrossDomains(domain);
+        // SyncPressureAcrossDomains(domain);
 
         // **** RUN DATA ACQUISITION ****
         {
