@@ -53,7 +53,7 @@ PetscErrorCode PrintNumberOfProcs()
 
     MPI_Comm_size(PETSC_COMM_WORLD, &nProcs);
     PetscPrintf(PETSC_COMM_WORLD,"Job running with %ld processors\n", nProcs);
-    PetscPrintf(PETSC_COMM_WORLD, "******************************************************************\n\n");
+    PetscPrintf(PETSC_COMM_WORLD, "====================================================================================================================================\n\n");
 
     return(0);
 }
@@ -88,7 +88,7 @@ PetscErrorCode simulationInitialize(domain_ **domainAddr, clock_ *clock, simInfo
         PetscTime(&timeStart);
         
         PetscPrintf(PETSC_COMM_WORLD, "\nInitializing domain %ld\n", d);
-        PetscPrintf(PETSC_COMM_WORLD, "******************************************************************\n\n");
+        PetscPrintf(PETSC_COMM_WORLD, "====================================================================================================================================\n\n");
 
         // set pointer to time controls
         domain[d].clock = clock;
@@ -154,7 +154,7 @@ PetscErrorCode simulationInitialize(domain_ **domainAddr, clock_ *clock, simInfo
     // acquisition system 
     {
         PetscPrintf(PETSC_COMM_WORLD, "\nInitializing acquisition system\n");
-        PetscPrintf(PETSC_COMM_WORLD, "******************************************************************\n\n");
+        PetscPrintf(PETSC_COMM_WORLD, "====================================================================================================================================\n\n");
 
 
         // sync processors
@@ -187,7 +187,7 @@ PetscErrorCode simulationInitialize(domain_ **domainAddr, clock_ *clock, simInfo
         PetscTime(&timeStart);
     
         PetscPrintf(PETSC_COMM_WORLD, "\nOverset initialization:\n");
-        PetscPrintf(PETSC_COMM_WORLD, "******************************************************************\n\n");
+        PetscPrintf(PETSC_COMM_WORLD, "====================================================================================================================================\n\n");
 
         // initialize overset
         InitializeOverset(domain);
@@ -464,12 +464,12 @@ PetscErrorCode ReadTimeControls(clock_ *clock)
     clock->itStart = 0;
     clock->dxMin   = 1e10;
     clock->startDt = clock->dt;
+    clock->dtOld   = clock->dt;
 
     // get time precision (optional)
     PetscOptionsInsertFile(PETSC_COMM_WORLD, PETSC_NULL, "control.dat", PETSC_TRUE);
 
-    clock->timePrecision = 2;
-
+    clock->timePrecision = 6;
     PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-timePrecision",(PetscInt*)&(clock->timePrecision), PETSC_NULL);
 
     return(0);
