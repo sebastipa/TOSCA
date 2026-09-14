@@ -418,7 +418,6 @@ PetscErrorCode SetInflowFunctions(mesh_ *mesh)
                 std::vector<PetscInt>  ().swap(gCells);
             }
         }
-
         // unsteady interpolated inflow
         else if (ifPtr->typeU == 4)
         {
@@ -870,8 +869,8 @@ PetscErrorCode SetInflowFunctions(mesh_ *mesh)
         // discrete focused wave groups
         else if (ifPtr->typeU == 7)
         {
-            readSubDictInt  (fileName.c_str(), "inletFunction",  "N",          &(ifPtr->dfN));
-            readSubDictWord (fileName.c_str(), "inletFunction",  "file",       &(ifPtr->dfFile));
+            readSubDictInt   (fileName.c_str(), "inletFunction",  "N",          &(ifPtr->dfN));
+            readSubDictWord  (fileName.c_str(), "inletFunction",  "file",       &(ifPtr->dfFile));
             readSubDictDouble(fileName.c_str(), "inletFunction", "waterLevel", &(ifPtr->dfWaterLevel));
             readSubDictDouble(fileName.c_str(), "inletFunction", "xFocus",     &(ifPtr->dfxFocus));
             readSubDictDouble(fileName.c_str(), "inletFunction", "tStart",     &(ifPtr->dftStart));
@@ -1008,6 +1007,8 @@ PetscErrorCode SetInflowFunctions(mesh_ *mesh)
                     fatalErrorInFunction("SetInflowFunctions",  error);
                 }
             }
+
+            PetscPrintf(mesh->MESH_COMM, "done\n\n");
         }
     }
 
