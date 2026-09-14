@@ -790,7 +790,7 @@ PetscErrorCode writeFieldsToXMF(domain_ *domain, const char* filexmf, PetscReal 
         );
     }
 
-    if(io->buoyancy)
+    if(io->buoyancy && flags->isAblActive && flags->isTeqnActive)
     {
         writeVectorToXMF
         (
@@ -800,8 +800,8 @@ PetscErrorCode writeFieldsToXMF(domain_ *domain, const char* filexmf, PetscReal 
             &file_id,
             &dataspace_id,
             time,
-            "buoyancy",
-            domain->ueqn->bTheta
+            "ghGradRhoK",
+            domain->teqn->lGradRhoK
         );
     }
 
