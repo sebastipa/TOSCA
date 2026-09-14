@@ -114,14 +114,12 @@ PetscErrorCode FormT(teqn_ *teqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
     //         FORM DIVERGENCE AND VISCOUS CONTRIBUTIONS (fused i/j/k)       //
     // ---------------------------------------------------------------------- //
 
-    for (k=zs; k<ze; k++)
+    for (k=zs; k<lze; k++)
     {
-        for (j=ys; j<ye; j++)
+        for (j=ys; j<lye; j++)
         {
-            for (i=xs; i<xe; i++)
+            for (i=xs; i<lxe; i++)
             {
-                if(i==mx-1 || j==my-1 || k==mz-1) continue;
-
                 // ---- i-face (skip when j==0 or k==0) ----
                 if(j!=0 && k!=0)
                 {
