@@ -960,6 +960,10 @@ PetscErrorCode UeqnSNES(ueqn_ *ueqn)
     PetscPrintf(mesh->MESH_COMM, "CN%s: Solving for Ucont, Initial residual = ", ueqn->solverType.c_str());
 
     // build the constant-RHS buffer for this time step
+    VecSet(ueqn->bU, 0.0);
+
+    /*
+    // BUOYANCY AND PRESSURE GRADIENT ARE MOVED TO POISSON SOLVE
 
     // 1. pressure gradient
     VecCopy(ueqn->dP, ueqn->bU);
@@ -967,7 +971,7 @@ PetscErrorCode UeqnSNES(ueqn_ *ueqn)
     // 1.1 density gradient for multiphase
     if(ueqn->access->flags->isAeqnActive)
     {
-        VecAXPY(ueqn->bU, -1.0, ueqn->access->aeqn->dRho);
+        VecAXPY(ueqn->bU, -1.0, ueqn->access->aeqn->lGradRho);
     }
 
     VecScale(ueqn->bU, -1.0);
@@ -977,33 +981,18 @@ PetscErrorCode UeqnSNES(ueqn_ *ueqn)
     {
         teqn_ *teqn = ueqn->access->teqn;
         
-        if(teqn->pTildeFormulation)
+        if(clock->it > clock->itStart)
         {
-            if(clock->it > clock->itStart)
-            {
-                VecAXPY(ueqn->bU, -3.0/2.0, teqn->ghGradRhok);
-                VecAXPY(ueqn->bU,  1.0/2.0, teqn->ghGradRhok_o);
-            }
-            else
-            {
-                VecAXPY(ueqn->bU, -1.0, teqn->ghGradRhok);
-            }
+            VecAXPY(ueqn->bU,  3.0/2.0, teqn->lGradRhoK);
+            VecAXPY(ueqn->bU,  -1.0/2.0, teqn->lGradRhoK_o);
         }
         else
         {
-            if(clock->it > clock->itStart)
-            {
-                VecAXPY(ueqn->bU, 3.0/2.0, ueqn->bTheta);
-                VecAXPY(ueqn->bU, -1.0/2.0, ueqn->bTheta_o);
-            }
-            else
-            {
-                VecAXPY(ueqn->bU, 1.0, ueqn->bTheta);
-            }
+            VecAXPY(ueqn->bU, 1.0, teqn->lGradRhoK);
         }
     }
 
-    // 3. explicit filtering 
+    // 3. explicit filtering (will be removed in future versions)
     if
     (
         ueqn->hyperVisc4i > 0.0 || 
@@ -1013,6 +1002,7 @@ PetscErrorCode UeqnSNES(ueqn_ *ueqn)
     {
         hyperViscosityU(ueqn, ueqn->bU, 1.0);
     }
+    */
     
     // 4. half Rhs for Crank-Nicolson time stepping 
     if(clock->it > clock->itStart)
@@ -1073,15 +1063,21 @@ PetscErrorCode SNESFuncEval(SNES snes, Vec Ucont, Vec Rhs, void *ptr)
     // transform to cartesian
     contravariantToCartesian(ueqn);
 
-    // if(ueqn->access->flags->isIBMActive)
-    // {
-    //     UpdateImmersedBCs(ueqn->access->ibm);
-    // }
+    // reset cartesian periodic fluxes to be consistent if the flow is periodic
+    resetCellPeriodicFluxes(ueqn->access->mesh, ueqn->Ucat, ueqn->lUcat, "vector", "globalToLocal");
+
+    /*
+    ALL BOUNDARY FLUXES SHOULD BE FIXED (will be removed in future versions)
+    if(ueqn->access->flags->isIBMActive)
+    {
+        UpdateImmersedBCs(ueqn->access->ibm);
+    }
 
     if(ueqn->access->flags->isOversetActive)
     {
         setBackgroundBC(mesh);
     }
+    */
 
     // initialize Rhs from the prebuilt constant-RHS buffer (bU).
     VecCopy(ueqn->bU, Rhs);
@@ -1163,16 +1159,26 @@ PetscErrorCode ExplicitRhsU(ueqn_ *ueqn, PetscInt formMode)
     // transform to cartesian
     contravariantToCartesian(ueqn);
 
-    // re-interpolate overset faces 
+    // reset cartesian periodic fluxes to be consistent if the flow is periodic
+    resetCellPeriodicFluxes(ueqn->access->mesh, ueqn->Ucat, ueqn->lUcat, "vector", "globalToLocal");
+
+    VecSet(ueqn->Rhs, 0.0);
+
+    /*
+    ALL BOUNDARY FLUXES SHOULD BE FIXED (will be removed in future versions)
     if(ueqn->access->flags->isOversetActive)
     {
         setBackgroundBC(mesh);;
     }
 
-    // if(ueqn->access->flags->isIBMActive)
-    // {
-    //     UpdateImmersedBCs(ueqn->access->ibm);
-    // }
+    if(ueqn->access->flags->isIBMActive)
+    {
+        UpdateImmersedBCs(ueqn->access->ibm);
+    }
+    */
+
+    /*
+    // BUOYANCY AND PRESSURE GRADIENT ARE MOVED TO POISSON SOLVE
 
     // 1. pressure gradient
     VecCopy(ueqn->dP, ueqn->Rhs);
@@ -1180,52 +1186,49 @@ PetscErrorCode ExplicitRhsU(ueqn_ *ueqn, PetscInt formMode)
     // 1.1 density gradient for multiphase
     if(ueqn->access->flags->isAeqnActive)
     {
-        VecAXPY(ueqn->Rhs, -1.0, ueqn->access->aeqn->dRho);
+        VecAXPY(ueqn->Rhs, -1.0, ueqn->access->aeqn->lGradRho);
     }
 
     VecScale(ueqn->Rhs, -1.0);
 
-    // add buoyancy gradient term
+    // 2. buoyancy (explicit for first step, AB2 for subsequent steps)
     if(ueqn->access->flags->isTeqnActive)
     {
         teqn_ *teqn = ueqn->access->teqn;
         
-        if(teqn->pTildeFormulation)
+        if(clock->it > clock->itStart)
         {
-            if(clock->it > clock->itStart)
-            {
-                VecAXPY(ueqn->Rhs, -3.0/2.0, teqn->ghGradRhok);
-                VecAXPY(ueqn->Rhs,  1.0/2.0, teqn->ghGradRhok_o);
-            }
-            else
-            {
-                VecAXPY(ueqn->Rhs, -1.0, teqn->ghGradRhok);
-            }
+            VecAXPY(ueqn->Rhs, 3.0/2.0, teqn->lGradRhoK);
+            VecAXPY(ueqn->Rhs, -1.0/2.0, teqn->lGradRhoK_o);
         }
         else
         {
-            if(clock->it > clock->itStart)
-            {
-                VecAXPY(ueqn->Rhs, 3.0/2.0, ueqn->bTheta);
-                VecAXPY(ueqn->Rhs, -1.0/2.0, ueqn->bTheta_o);
-            }
-            else
-            {
-                VecAXPY(ueqn->Rhs, 1.0, ueqn->bTheta);
-            }
+            VecAXPY(ueqn->Rhs, 1.0, teqn->lGradRhoK);
         }
     }
 
-    // add wind farm model
+    // 3. explicit filtering (will be removed in future versions)
+    if
+    (
+        ueqn->hyperVisc4i > 0.0 || 
+        ueqn->hyperVisc4j > 0.0 || 
+        ueqn->hyperVisc4k > 0.0
+    )
+    {
+        hyperViscosityU(ueqn, ueqn->Rhs, 1.0);
+    }
+    */
+
+    // 4. wind farm source
     if(ueqn->access->flags->isWindFarmActive)
     {
         VecAXPY(ueqn->Rhs, 1.0, ueqn->access->farm->sourceFarmCont);
     }
 
-    // add convection and diffusion terms
+    // 5. convection and diffusion terms
     FormU(ueqn, ueqn->Rhs, 1.0, formMode);
 
-    // add coriolis term
+    // 6. coriolis term
     if(ueqn->access->flags->isAblActive)
     {
         if(ueqn->access->abl->coriolisActive)
@@ -1234,13 +1237,13 @@ PetscErrorCode ExplicitRhsU(ueqn_ *ueqn, PetscInt formMode)
         }
     }
 
-    // canopy force
+    // 7. canopy force
     if(ueqn->access->flags->isCanopyActive)
     {
         CanopyForce(ueqn, ueqn->Rhs, 1.0);
     }
 
-    // add driving source terms
+    // 8. add driving source terms
     if(ueqn->access->flags->isAblActive)
     {
         if(ueqn->access->abl->controllerActive)
@@ -1249,7 +1252,7 @@ PetscErrorCode ExplicitRhsU(ueqn_ *ueqn, PetscInt formMode)
         }
     }
 
-    // sponge/Rayleigh damping
+    // 9. sponge/Rayleigh damping
     if
     (
         ueqn->access->flags->isXDampingActive ||
@@ -1264,23 +1267,18 @@ PetscErrorCode ExplicitRhsU(ueqn_ *ueqn, PetscInt formMode)
         dampingSourceU(ueqn, ueqn->Rhs, 1.0);
     }
 
-    // bulk-gradient pressure forcing
+    // 10. bulk-gradient pressure forcing
     if(ueqn->access->flags->isBulkGradPForcingActive)
     {
         bulkGradPForcing(ueqn, ueqn->Rhs, 1.0);
     }
 
-    // mean pressure gradient forcing
+    // 11. mean pressure gradient forcing
     if(ueqn->access->flags->isMeanGradPForcingActive)
     {
         meanGradPForcing(ueqn, ueqn->Rhs, 1.0);
     }
 
-    // biharmonic hyperviscosity: damp checkerboard / Nyquist modes.
-    if(ueqn->hyperVisc4i > 0.0 || ueqn->hyperVisc4j > 0.0 || ueqn->hyperVisc4k > 0.0)
-        hyperViscosityU(ueqn, ueqn->Rhs, 1.0);
-
-    
     // set the Rhs to zero at non-resolved cell faces (override numerical errors)
     resetNonResolvedCellFaces(mesh, ueqn->Rhs);
 

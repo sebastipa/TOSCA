@@ -36,6 +36,7 @@ PetscErrorCode InitializeUEqn(ueqn_ *ueqn)
     VecDuplicate(mesh->Cent, &(ueqn->Ucont));     VecSet(ueqn->Ucont,   0.0);
     VecDuplicate(mesh->Cent, &(ueqn->Ucont_o));   VecSet(ueqn->Ucont_o, 0.0);
     VecDuplicate(mesh->Cent, &(ueqn->Ucat));      VecSet(ueqn->Ucat,    0.0);
+    VecDuplicate(mesh->Cent, &(ueqn->Ucat_o));    VecSet(ueqn->Ucat_o,  0.0);
     VecDuplicate(mesh->Cent, &(ueqn->dP));        VecSet(ueqn->dP,      0.0);
 
     VecDuplicate(mesh->lCent, &(ueqn->lUcont));   VecSet(ueqn->lUcont,  0.0);
@@ -50,13 +51,7 @@ PetscErrorCode InitializeUEqn(ueqn_ *ueqn)
     VecDuplicate(mesh->lCent, &(ueqn->lVisc3));   VecSet(ueqn->lVisc3,  0.0);
 	VecDuplicate(mesh->lCent, &(ueqn->sourceU));  VecSet(ueqn->sourceU, 0.0);
 
-    VecDuplicate(mesh->lAj, &(ueqn->lUstar));     VecSet(ueqn->lUstar,  0.0);
-
-    if(ueqn->access->flags->isTeqnActive)
-    {
-        VecDuplicate(mesh->Cent, &(ueqn->bTheta));   VecSet(ueqn->bTheta,   0.0);
-        VecDuplicate(mesh->Cent, &(ueqn->bTheta_o)); VecSet(ueqn->bTheta_o, 0.0);
-    }
+    VecDuplicate(mesh->lAj,   &(ueqn->lUstar));     VecSet(ueqn->lUstar,  0.0);
 
     if(flags->isIBMActive)
     {
@@ -168,15 +163,16 @@ PetscErrorCode InitializeUEqn(ueqn_ *ueqn)
     // read time discretization scheme
     readDictWord("control.dat", "-dUdtScheme", &(ueqn->ddtScheme));
 
-    // temporary: if multiphase is active can only use CN or FE
-    if(flags->isAeqnActive)
+    // if multiphase is active can only use CN, RK3WCN or FE
+    if
+    (
+        flags->isAeqnActive && 
+        (ueqn->ddtScheme != "CN" && ueqn->ddtScheme != "FE" && ueqn->ddtScheme != "RK3WCN") 
+    )
     {
-        if(ueqn->ddtScheme != "CN" && ueqn->ddtScheme != "FE" && ueqn->ddtScheme != "RK3WCN")
-        {
-            char error[512];
-            sprintf(error, "Incompatible %s dUdtScheme. Supported dUdtScheme for multiphase is CN, FE or RK3WCN", ueqn->ddtScheme.c_str());
-            fatalErrorInFunction("InitializeUEqn", error);
-        }
+        char error[512];
+        sprintf(error, "Incompatible %s dUdtScheme. Supported dUdtScheme for multiphase is CN, FE or RK3WCN", ueqn->ddtScheme.c_str());
+        fatalErrorInFunction("InitializeUEqn", error);
     }
 
     if(ueqn->ddtScheme == "CN")
@@ -379,29 +375,6 @@ PetscErrorCode InitializeUEqn(ueqn_ *ueqn)
         fatalErrorInFunction("InitializeUEqn", error);
     }
 
-    // explicit  6th order hyperviscosity.
-    ueqn->hyperVisc4i = 0.0; ueqn->hyperVisc4j = 0.0; ueqn->hyperVisc4k = 0.0;
-    PetscOptionsGetReal(PETSC_NULL, PETSC_NULL, "-hyperViscU_i", &(ueqn->hyperVisc4i), PETSC_NULL);
-    PetscOptionsGetReal(PETSC_NULL, PETSC_NULL, "-hyperViscU_j", &(ueqn->hyperVisc4j), PETSC_NULL);
-    PetscOptionsGetReal(PETSC_NULL, PETSC_NULL, "-hyperViscU_k", &(ueqn->hyperVisc4k), PETSC_NULL);
-    if
-    (
-        ueqn->hyperVisc4i < 0.0 || ueqn->hyperVisc4j < 0.0 || ueqn->hyperVisc4k < 0.0 ||
-        ueqn->hyperVisc4i >= 1.0 || ueqn->hyperVisc4j >= 1.0 || ueqn->hyperVisc4k >= 1.0
-    )
-    {
-        char error[512];
-        sprintf(error, "-hyperViscU_{i,j,k} must be > 0 and < 1\n");
-        fatalErrorInFunction("InitializeUEqn", error);
-    }
-    if(ueqn->hyperVisc4i > 0.0 || ueqn->hyperVisc4j > 0.0 || ueqn->hyperVisc4k > 0.0)
-    {
-        PetscPrintf(mesh->MESH_COMM, "explicit hyperviscosity factor for U equation:\n");
-        if(ueqn->hyperVisc4i > 0.0) { PetscPrintf(mesh->MESH_COMM, " > hyperViscU_i = %f\n", ueqn->hyperVisc4i); }
-        if(ueqn->hyperVisc4j > 0.0) { PetscPrintf(mesh->MESH_COMM, " > hyperViscU_j = %f\n", ueqn->hyperVisc4j); }
-        if(ueqn->hyperVisc4k > 0.0) { PetscPrintf(mesh->MESH_COMM, " > hyperViscU_k = %f\n", ueqn->hyperVisc4k); }
-    }
-
     // bulk velocity controller 
     if(ueqn->access->flags->isBulkGradPForcingActive)
     {
@@ -468,12 +441,18 @@ PetscErrorCode SolveUEqn(ueqn_ *ueqn)
     
     // reset no penetration fluxes to zero (override numerical errors)
     resetNoPenetrationFluxes(ueqn);
-
+  
     // reset periodic fluxes to be consistent if the flow is periodic
     resetFacePeriodicFluxesVector(ueqn->access->mesh, ueqn->Ucont, ueqn->lUcont, "globalToLocal");
 
     // needed for IMEX schemes to update Ucat before IBM and OS interpolation
     contravariantToCartesian(ueqn);
+
+    // reset cartesian periodic fluxes to be consistent if the flow is periodic
+    resetCellPeriodicFluxes(ueqn->access->mesh, ueqn->Ucat, ueqn->lUcat, "vector", "globalToLocal");
+
+    //UpdateCartesianBCs(ueqn);
+    UpdateContravariantBCs(ueqn);
 
     // apply IBM boundary condition to reset fluxes at IBM interface
     if(ueqn->access->flags->isIBMActive)
@@ -486,9 +465,6 @@ PetscErrorCode SolveUEqn(ueqn_ *ueqn)
     {
         setBackgroundBC(ueqn->access->mesh);
     }
-
-    // reset cartesian periodic fluxes to be consistent if the flow is periodic
-    resetCellPeriodicFluxes(ueqn->access->mesh, ueqn->Ucat, ueqn->lUcat, "vector", "globalToLocal");
 
     // adjust inflow/outflow fluxes to ensure mass conservation
     adjustFluxesLocal(ueqn);
@@ -1084,7 +1060,7 @@ PetscErrorCode adjustFluxesLocal(ueqn_ *ueqn)
     MPI_Allreduce(&lFluxOut, &FluxOut, 1, MPIU_REAL, MPIU_SUM, mesh->MESH_COMM);
     MPI_Allreduce(&lArea, &Area, 1, MPIU_REAL, MPIU_SUM, mesh->MESH_COMM);
 
-    PetscPrintf(mesh->MESH_COMM, "Pre correction: Fluxin = %lf, Fluxout = %lf, Area = %lf\n", FluxIn, FluxOut, Area);
+    //PetscPrintf(mesh->MESH_COMM, "Pre correction: Fluxin = %lf, Fluxout = %lf, Area = %lf\n", FluxIn, FluxOut, Area);
 
     // evaluate net flux
     globalFlux = FluxOut - FluxIn;
@@ -1306,7 +1282,7 @@ PetscErrorCode adjustFluxesLocal(ueqn_ *ueqn)
     MPI_Allreduce(&lFluxIn, &FluxIn, 1, MPIU_REAL, MPIU_SUM, mesh->MESH_COMM);
     MPI_Allreduce(&lFluxOut, &FluxOut, 1, MPIU_REAL, MPIU_SUM, mesh->MESH_COMM);
 
-    PetscPrintf(mesh->MESH_COMM, "Post correction: Fluxin = %lf, Fluxout = %lf\n", FluxIn, FluxOut);
+    //PetscPrintf(mesh->MESH_COMM, "Post correction: Fluxin = %lf, Fluxout = %lf\n", FluxIn, FluxOut);
 
     DMDAVecRestoreArray(fda, ueqn->Ucont, &ucont);
     DMDAVecRestoreArray(fda, ueqn->lUcont, &lucont);

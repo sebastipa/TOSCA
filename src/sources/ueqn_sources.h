@@ -25,9 +25,6 @@ PetscErrorCode correctDampingSources(ueqn_ *ueqn);
 //! \brief Apply UdRhoDt source term
 PetscErrorCode UdRhoDt(ueqn_ *ueqn, Vec &Rhs, Vec &Ucont, Vec &RhoNew, Vec &RhoOld, PetscReal scale);
 
-//! \brief Apply buoyancy force
-PetscErrorCode Buoyancy(ueqn_ *ueqn, PetscReal scale);
-
 //! \brief Apply U control source terms
 PetscErrorCode sourceU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale);
 
@@ -45,9 +42,6 @@ PetscErrorCode bulkGradPForcing(ueqn_ *ueqn, Vec &Rhs, PetscReal scale);
 
 //! \brief Apply forcing based on prescribed mean pressure gradient
 PetscErrorCode meanGradPForcing(ueqn_ *ueqn, Vec &Rhs, PetscReal scale);
-
-//! \brief Apply hyper-viscosity to momentum equation
-PetscErrorCode hyperViscosityU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale);
 
 
 #endif

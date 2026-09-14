@@ -59,11 +59,9 @@ struct ueqn_
     Vec           lViscIBM1, lViscIBM2, lViscIBM3;  //!< Components of the viscous term in the momentum equation for IBM faces
     Vec           dP;                               //!< pressure term of the momentum equation
 	Vec           dPAGW;                            //!< pressure term of the momentum equation as calculated from provided atmopsheric gravity waves pressure
-    Vec           bTheta;                           //!< buoyancy field at current time (used for AB2 buoyancy term extrapolation)
-    Vec           bTheta_o;                         //!< buoyancy field at previous time (used for AB2 buoyancy term extrapolation)
     Vec           sourceU;                          //!< source term to drive Uref at Zref with periodic BCs
     Vec           Ucont, lUcont;                    //!< contravariant fluxes (contravariant velocity / J)
-    Vec           Ucat, lUcat;                      //!< cartesian velocity
+    Vec           Ucat, Ucat_o, lUcat;              //!< cartesian velocity
     Vec           Ucont_o;                          //!< contravariant fluxes at the previous time step (old solution, contains BCs)
     Vec           bU;                               //!< precomputed constant-RHS contributions for CN, RHS of the linear system for IMEX schemes
     Vec           RhsVisc;                          //!< viscous-part of the RHS at current step (used in IMEX schemes)
@@ -93,16 +91,12 @@ struct ueqn_
     PetscInt      quickDiv;                   //!< 3rd order QUICK scheme
     PetscInt      weno3Div;                   //!< 3rd order WENO scheme
     PetscInt      upwindDiv;                  //!< 1st order upwind scheme
+    PetscReal     hyperVisc;                  //!< hyperviscosity factor for 4th order central scheme
 
     // divergence scheme function pointers (set during initialization to avoid runtime branching)
     DivSchemeFunc divSchemeCsi;               //!< function pointer for csi-direction divergence scheme
     DivSchemeFunc divSchemeEta;               //!< function pointer for eta-direction divergence scheme
     DivSchemeFunc divSchemeZet;               //!< function pointer for zet-direction divergence scheme
-
-    PetscReal     hyperVisc;                  //!< hyperviscocity parameter to add artificial diffusion - (b = 0 is blend between 3rd order upwind and 4th order, b = 1 is central 4th order, b = 0.8 is hybrid 3-4 scheme)
-    PetscReal     hyperVisc4i;                //!< biharmonic hyperviscosity along csi direction 
-    PetscReal     hyperVisc4j;                //!< biharmonic hyperviscosity along eta direction 
-    PetscReal     hyperVisc4k;                //!< biharmonic hyperviscosity along zeta direction
                                               
     // wall model patch
     wallModel     *iLWM;                      //!< wall model on the i-left patch
