@@ -42,10 +42,11 @@ int main(int argc, char **argv)
     PetscMPIInt nProcs; MPI_Comm_size(PETSC_COMM_WORLD, &nProcs);
 
     // initialize the flags
-    pp.postProcessFields    = 0;
-    pp.writeRaster          = 0;
-    pp.samplingSections     = 0;
-    pp.postProcessPrecursor = 0;
+    pp.postProcessFields     = 0;
+    pp.writeRaster           = 0;
+    pp.samplingSections      = 0;
+    pp.postProcessPrecursor  = 0;
+    pp.postProcessWaterLevel = 0;
 
     // read from control file
     PetscOptionsInsertFile(PETSC_COMM_WORLD, PETSC_NULL, "control.dat", PETSC_TRUE);
@@ -54,12 +55,13 @@ int main(int argc, char **argv)
     PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-writeRaster", (PetscInt*)&(pp.writeRaster), PETSC_NULL);
     PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-sections", (PetscInt*)&(pp.samplingSections), PETSC_NULL);
     PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-postProcessPrecursor", (PetscInt*)&(pp.postProcessPrecursor), PETSC_NULL);
+    PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-waterLevel", (PetscInt*)&(pp.postProcessWaterLevel), PETSC_NULL);
 
     // create XMF folder
     if (!rank) createDirNoRemove(PETSC_COMM_WORLD, "./XMF");
 
     // initialize post processing
-    if(pp.postProcessFields || pp.writeRaster || pp.samplingSections)
+    if(pp.postProcessFields || pp.writeRaster || pp.samplingSections || pp.postProcessWaterLevel || pp.postProcessPrecursor)
     {
         postProcessInitialize(&domain, &clock, &info, &flags);
 
@@ -83,6 +85,11 @@ int main(int argc, char **argv)
     if(pp.postProcessFields || pp.writeRaster)
     {
         binary3DToXMF(domain, &pp);
+    }
+
+    if(pp.postProcessWaterLevel)
+    {
+        binaryJWaveLevelToXMF(domain, &pp);
     }
 
     // initialize precursor post processing
@@ -216,11 +223,13 @@ PetscErrorCode postProcessInitialize(domain_ **domainAddr, clock_ *clock, simInf
             acquisition->isAverageABLActive = 0;
             acquisition->isAverage3LMActive = 0;
             acquisition->isPerturbABLActive = 0;
+            acquisition->isWaterLevelActive = 0;
 
             PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-sections",      &(acquisition->isSectionsActive),   PETSC_NULL);
             PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-average3LM",    &(acquisition->isAverage3LMActive), PETSC_NULL);
             PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-perturbABL",    &(acquisition->isPerturbABLActive), PETSC_NULL);
             PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-probes",        &(acquisition->isProbesActive),     PETSC_NULL);
+            PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-waterLevel",    &(acquisition->isWaterLevelActive), PETSC_NULL);
 
             averageFieldsInitialize(domain[d].acquisition);
             averageKEBudgetsInitialize(domain[d].acquisition);
@@ -228,6 +237,14 @@ PetscErrorCode postProcessInitialize(domain_ **domainAddr, clock_ *clock, simInf
 
             // temporary (eliminate for 3LM fields)
             acquisition->isAverage3LMActive = 0;
+
+            // give error if water level acquisition is active without aeqn
+            if(acquisition->isWaterLevelActive && !flags->isAeqnActive)
+            {
+                char error[1024];
+                sprintf(error, "Water level acquisition requires -multiphase to be activated\n");
+                fatalErrorInFunction("postProcessInitialize", error);
+            }
         }
 
         PetscPrintf(PETSC_COMM_WORLD, "------------------------------------------------------------------------\n");
@@ -9342,6 +9359,249 @@ PetscErrorCode binaryISectionsPerturbToXMF(domain_ *domain)
             }
 
             PetscPrintf(mesh->MESH_COMM, "done\n\n");
+
+            }
+        }
+    }
+
+    return(0);
+}
+
+//***************************************************************************************************************//
+
+PetscErrorCode binaryJWaveLevelToXMF(domain_ *domain, postProcess *pp)
+{
+    PetscInt  nDomains = domain[0].info.nDomains;
+    word      meshDir, wlevelDir;
+
+    for(PetscInt d=0; d<nDomains; d++)
+    {
+        flags_    flags    = domain[d].flags;
+
+        if(flags.isAquisitionActive)
+        {
+            // get pointers
+            clock_ *clock = domain[d].clock;
+            mesh_  *mesh  = domain[d].mesh;
+
+            acquisition_ *acquisition = domain[d].acquisition;
+            ueqn_  *ueqn  = domain[d].ueqn;
+            peqn_  *peqn  = domain[d].peqn;
+            teqn_  *teqn;
+            aeqn_  *aeqn;
+            les_   *les;
+
+            if(flags.isTeqnActive) teqn = domain[d].teqn;
+            if(flags.isLesActive)  les  = domain[d].les;
+            if(flags.isAeqnActive) aeqn = domain[d].aeqn;
+
+            DMDALocalInfo info = mesh->info;
+            PetscInt           mx = info.mx, my = info.my, mz = info.mz;
+
+            PetscMPIInt           rank;
+            MPI_Comm_rank(mesh->MESH_COMM, &rank);
+
+            word fieldsFileName;
+            FILE *xmf;
+
+            meshDir     = "./XMF/" + mesh->meshName;
+
+            // create domain directory within XMF folder
+            errno = 0;
+            PetscInt dirRes = mkdir(meshDir.c_str(), 0777);
+            if(dirRes != 0 && errno != EEXIST)
+            {
+                char error[512];
+                sprintf(error, "could not create mesh directory %s\n", meshDir.c_str());
+                fatalErrorInFunction("binaryJWaveLevelToXMF",  error);
+            }
+
+            if(acquisition->isWaterLevelActive)
+            {
+                PetscPrintf(mesh->MESH_COMM, "Processing water level for mesh: %s...", mesh->meshName.c_str());
+
+                // allocate section data 
+                PetscReal **sectionData;
+                sectionData = new PetscReal*[mz];
+                for(PetscInt k=0; k<mz; k++)
+                {
+                    sectionData[k] = new PetscReal[mx];
+                }
+
+                // create water level folder
+                wlevelDir = "./XMF/" + mesh->meshName + "/waterLevel";
+                createDirNoRemove(mesh->MESH_COMM, wlevelDir.c_str());
+
+                // get list of available times
+                word path2times = "./postProcessing/" + mesh->meshName + "/waterLevel/" + getStartTimeName(clock);
+
+                // see if can access the directory (shouldn't give error
+                // as samplig/jSection could have been created just for averages)
+                DIR* dir;
+                if ((dir = opendir(path2times.c_str())) == nullptr)
+                {
+                    PetscPrintf(mesh->MESH_COMM, "did not find any in postProcessing directory\n\n");
+                    return(0);
+                }
+
+                std::vector<PetscReal>        timeSeries;
+                PetscInt                      ntimes;
+                getTimeList(path2times.c_str(), timeSeries, ntimes);
+
+                if(!rank)
+                {
+                    // create XMF file
+                    fieldsFileName = wlevelDir + "/" + thisCaseName() + "_" + domain[d].mesh->meshName + "_wlev.xmf";
+
+                    // write XMF file intro
+                    xmf = fopen(fieldsFileName.c_str(), "w");
+                    fprintf(xmf, "<?xml version=\"1.0\" ?>\n");
+                    fprintf(xmf, "<!DOCTYPE Xdmf SYSTEM \"Xdmf.dtd\" []>\n");
+                    fprintf(xmf, "<Xdmf Version=\"2.0\">\n");
+                    fprintf(xmf, " <Domain>\n");
+                    fprintf(xmf, "   <Grid Name=\"CellTime\" GridType=\"Collection\" CollectionType=\"Temporal\">\n");
+                    fclose(xmf);
+                }
+
+                // loop over times
+                for(PetscInt ti=0; ti<ntimes; ti++)
+                {
+                    // HDF5 file with path
+                    word fileName;
+
+                    // HDF5 file w/o path
+                    word hdfileName;
+
+                    // set time precision
+                    std::stringstream stream;
+                    stream << std::fixed << std::setprecision(clock->timePrecision) << timeSeries[ti];
+
+                    fileName   = wlevelDir + "/" + thisCaseName() + "_" + "wlev_" + stream.str();
+                    hdfileName = thisCaseName() + "_" + "wlev_" + stream.str();
+
+                    // open this time section in the XMF file
+                    if(!rank) xmfWriteFileStartTimeSection(xmf, fieldsFileName.c_str(), mx-1, 1, mz-1, "3DSMesh", timeSeries[ti]);
+
+                    // write the HDF file only if the HDF5 file does not already exist
+                    PetscInt fp = file_exist(fileName.c_str());
+                    if(!fp) 
+                    {
+                        // Write the data file.
+                        hid_t     dataspace_id;
+                        hsize_t   dims[3];
+                        herr_t    status;
+
+                        // write HDF file
+                        hid_t    file_id;
+                        if(!rank) file_id = H5Fcreate(fileName.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+
+                        // ************************** write mesh points **************************
+                        dims[0] = mz - 1;
+                        dims[1] = 1;
+                        dims[2] = mx - 1;
+
+                        if(!rank) dataspace_id = H5Screate_simple(3, dims, NULL);
+
+                        writeJSectionPointsToXMF
+                        (
+                            mesh,
+                            fieldsFileName.c_str(),
+                            hdfileName.c_str(),
+                            &file_id,
+                            &dataspace_id,
+                            timeSeries[ti],
+                            1
+                        );
+
+                        if(!rank) status = H5Sclose(dataspace_id);
+                        if(!rank) status = H5Fclose(file_id);
+
+                        PetscInt           i, j, k;
+
+                        std::stringstream section_stream;
+                        section_stream << std::fixed << std::setprecision(clock->timePrecision) << timeSeries[ti];
+
+                        // set to zero
+                        for( k=0; k<mz; k++)
+                        {
+                            for(i=0; i<mx; i++)
+                            {
+                                sectionData[k][i] = 0;
+                            }
+                        }
+
+                        // get the file name to read
+                        word fname;
+                        fname = path2times + "/" + section_stream.str();
+
+                        // open the file and read
+                        FILE *fp = fopen(fname.c_str(), "rb");
+
+                        if(!fp)
+                        {
+                            char error[512];
+                            sprintf(error, "cannot open file: %s\n", fname.c_str());
+                            fatalErrorInFunction("jSectionLoadScalar",  error);
+                        }
+
+                        for(k=0; k<mz; k++)
+                        {
+                            PetscInt err;
+                            err = fread(&(sectionData[k][0]), sizeof(PetscReal), mx, fp);
+                        }
+                        fclose(fp);
+
+                        if(!rank)
+                        {
+                            file_id      = H5Fopen(fileName.c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
+                            dataspace_id = H5Screate_simple(3, dims, NULL);
+
+                            writeJSectionScalarToXMF
+                            (
+                                mesh,
+                                fieldsFileName.c_str(),
+                                hdfileName.c_str(),
+                                &file_id,
+                                &dataspace_id,
+                                timeSeries[ti],
+                                "wlev",
+                                sectionData
+                            );
+
+                            status = H5Sclose(dataspace_id);
+                            status = H5Fclose(file_id);
+                        }
+                    }
+                    else
+                    {
+                        PetscPrintf(mesh->MESH_COMM, "\n File %s exists. Skipping.", fileName.c_str());
+                    }
+
+                    // close this time section in the XMF file
+                    if(!rank) xmfWriteFileEndTimeSection(xmf, fieldsFileName.c_str());
+
+                    // wait all processes
+                    MPI_Barrier(mesh->MESH_COMM);
+                }
+
+                if(!rank)
+                {
+                    // write XMF file end
+                    xmf = fopen(fieldsFileName.c_str(), "a");
+                    fprintf(xmf, "   </Grid>\n");
+                    fprintf(xmf, " </Domain>\n");
+                    fprintf(xmf, "</Xdmf>\n");
+                    fclose(xmf);
+                }
+
+                // deallocate section data at the end of processing
+                for(PetscInt k=0; k<mz; k++)
+                {
+                    delete[] sectionData[k];
+                }
+                delete[] sectionData;
+
+                PetscPrintf(mesh->MESH_COMM, "done\n\n");
 
             }
         }

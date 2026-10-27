@@ -7,7 +7,7 @@
 #include "include/inline.h"
 
 const PetscReal wall_cs   = 0.001;
-const PetscReal std_cs    = 0.0289;
+const PetscReal std_cs    = 0.0256; //corresponds to cs = 0.16, while 0.0289 corresponds to cs = 0.17
 const PetscReal amd_cs    = 0.1;
 const PetscReal vreman_cs = 0.07225;
 const PetscReal sa_cs     = 0.325; 

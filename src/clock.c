@@ -245,6 +245,19 @@ PetscErrorCode adjustTimeStep (domain_ *domain)
                         }
                     }
                 }
+
+                // water level active
+                if(acquisition->isWaterLevelActive)
+                {
+                    if(acquisition->dataAeqn->intervalType == "adjustableTime")
+                    {
+                        timeStart    = domain[0].acquisition->dataAeqn->timeStart;
+                        timeInterval = domain[0].acquisition->dataAeqn->timeInterval;
+
+                        timeStepSet(clock, timeStart, timeInterval, dxByU_min, flag, cfl);
+                        distanceToNextWrite  = PetscMin(distanceToNextWrite, currentDistanceToWriteTime(clock, timeStart, timeInterval));
+                    }
+                }
             }
 
             // concurrent precursor

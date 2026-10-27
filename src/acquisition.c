@@ -57,15 +57,17 @@ PetscErrorCode InitializeAcquisition(domain_ *domain)
                 acquisition->isAverageABLActive = 0;
                 acquisition->isAverage3LMActive = 0;
                 acquisition->isPerturbABLActive = 0;
+                acquisition->isWaterLevelActive = 0;
 
                 PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-probes",        &(acquisition->isProbesActive),     PETSC_NULL);
                 PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-sections",      &(acquisition->isSectionsActive),   PETSC_NULL);
                 PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-averageABL",    &(acquisition->isAverageABLActive), PETSC_NULL);
                 PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-average3LM",    &(acquisition->isAverage3LMActive), PETSC_NULL);
                 PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-perturbABL",    &(acquisition->isPerturbABLActive), PETSC_NULL);
+                PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-waterLevel",    &(acquisition->isWaterLevelActive), PETSC_NULL);
 
                 // set domain folder flag to 1 is sections are active
-                if(acquisition->isSectionsActive) createDomainFolder = 1;
+                if(acquisition->isSectionsActive || acquisition->isWaterLevelActive) createDomainFolder = 1;
             }
 
             // set domain folder flag to 1 if wind farm is active
@@ -111,6 +113,9 @@ PetscErrorCode InitializeAcquisition(domain_ *domain)
 
             // initialize ABL perturbation fields (must go after sections)
             perturbationABLInitialize(acquisition);
+
+            // initialize water level calculation
+            waterLevelInitialize(acquisition);
 
         }
 
@@ -174,8 +179,10 @@ PetscErrorCode InitializeAcquisitionPrecursor(domain_ *domain)
             acquisition->isAverageABLActive = 1;
             acquisition->isAverage3LMActive = 0;
             acquisition->isPerturbABLActive = 0;
+            acquisition->isWaterLevelActive = 0;
 
             PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-sections",      &(acquisition->isSectionsActive),   PETSC_NULL);
+            PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-waterLevel",    &(acquisition->isWaterLevelActive), PETSC_NULL);
         }
 
         // create meshname folder 
@@ -253,6 +260,9 @@ PetscErrorCode InitializeAcquisitionPrecursor(domain_ *domain)
         // initialize ABL averaging
         averagingABLInitialize(domain);
 
+        // initialize water level calculation
+        waterLevelInitialize(acquisition);
+
     }
 
     // sync processors
@@ -292,6 +302,9 @@ PetscErrorCode WriteAcquisition(domain_ *domain)
 
             // average perturbation fields
             averagePerturbationABL(acquisition);
+
+            // compute water level
+            writeWaterLevel(acquisition);
         }
 
         // write the fields
@@ -3818,6 +3831,56 @@ PetscErrorCode averageKEBudgetsCont(acquisition_ *acquisition)
 
 //***************************************************************************************************************//
 
+PetscErrorCode waterLevelInitialize(acquisition_ *acquisition)
+{
+    flags_        *flags = acquisition->access->flags;
+    mesh_         *mesh  = acquisition->access->mesh;
+    clock_        *clock = acquisition->access->clock;
+    constants_    *cst   = acquisition->access->constants;
+
+    if(acquisition->isWaterLevelActive)
+    {
+        PetscPrintf(mesh->MESH_COMM, "waterLevel: yes\n\n");
+
+        PetscMalloc(sizeof(multiphase), &(acquisition->dataAeqn));
+
+        // read the write settings
+        readSubDictDouble("waveProperties","writeSettings","timeStart",    &(acquisition->dataAeqn->timeStart));
+        readSubDictWord  ("waveProperties","writeSettings","intervalType", &(acquisition->dataAeqn->intervalType));
+        readSubDictDouble("waveProperties","writeSettings","timeInterval", &(acquisition->dataAeqn->timeInterval));
+
+        // check that the gravitational acceleration is defined along the z direction
+        if(cst->gravity.x || cst->gravity.y)
+        {
+            char error[512];
+            sprintf(error, "Gravitational acceleration must be defined along the z direction when -waterLevel is active");
+            fatalErrorInFunction("waterLevelInitialize", error);
+        }
+
+        // create directories for water level data
+        word waterLevelFolder = "./postProcessing/" + mesh->meshName + "/waterLevel";
+        word timeLevelFolder  = "./postProcessing/" + mesh->meshName + "/waterLevel/" + getTimeName(clock);
+        PetscInt dirRes = mkdir(waterLevelFolder.c_str(), 0777);
+        if (dirRes != 0 && errno != EEXIST)
+        {
+            char error[512];
+            sprintf(error, "could not create %s directory", waterLevelFolder.c_str());
+            fatalErrorInFunction("waterLevelInitialize", error);
+        }
+        dirRes = mkdir(timeLevelFolder.c_str(), 0777);
+        if (dirRes != 0 && errno != EEXIST)
+        {
+            char error[512];
+            sprintf(error, "could not create %s directory", timeLevelFolder.c_str());
+            fatalErrorInFunction("waterLevelInitialize", error);
+        }
+    }
+
+    return(0);
+}
+
+//***************************************************************************************************************//
+
 PetscErrorCode sectionsInitialize(acquisition_ *acquisition)
 {
     flags_        *flags = acquisition->access->flags;
@@ -5311,6 +5374,164 @@ PetscErrorCode sectionsInitialize(acquisition_ *acquisition)
 
 //***************************************************************************************************************//
 
+PetscErrorCode writeWaterLevel(acquisition_ *acquisition)
+{
+    if(acquisition->isWaterLevelActive)
+    {
+        // get pointers
+        clock_ *clock = acquisition->access->clock;
+        mesh_  *mesh  = acquisition->access->mesh;
+        flags_ *flags = acquisition->access->flags;
+        io_    *io    = acquisition->access->io;
+        aeqn_  *aeqn  = acquisition->access->aeqn;
+
+        multiphase *dataAeqn = acquisition->dataAeqn;
+
+        PetscMPIInt           rank;
+        MPI_Comm_rank(mesh->MESH_COMM, &rank);
+
+        PetscReal timeStart    = dataAeqn->timeStart;
+        PetscReal timeInterval = dataAeqn->timeInterval;
+        PetscReal epsilon      = 1e-8;
+        // check the time and see if must write
+        if
+        (
+            clock->time >= timeStart && // write only if past acquisition start
+            (
+                // adjustableTime: write only if clock->time is multiple of time interval
+                (
+                    dataAeqn->intervalType == "adjustableTime" &&
+                    mustWrite(clock->time, timeStart, timeInterval)
+                ) ||
+                // timeStep: write every timeInterval iterations
+                (
+                    dataAeqn->intervalType == "timeStep" &&
+                    (clock->it / timeInterval - std::floor(clock->it / timeInterval + epsilon) < 1e-10)
+                )
+            )
+
+        )
+        {
+            DMDALocalInfo  info   = mesh->info;
+            PetscInt       xs = info.xs, xe = info.xs + info.xm;
+            PetscInt       ys = info.ys, ye = info.ys + info.ym; // Vertical direction (my)
+            PetscInt       zs = info.zs, ze = info.zs + info.zm;
+            PetscInt       mx = info.mx, mz = info.mz, my = info.my; 
+
+            // --- CREATE A VERTICAL COMMUNICATOR FOR EACH COLUMN ---
+            int color = (int)(info.xs + info.mx * info.zs);
+            int rank;
+            MPI_Comm_rank(mesh->MESH_COMM, &rank);
+            
+            MPI_Comm v_comm;
+            MPI_Comm_split(mesh->MESH_COMM, color, rank, &v_comm);
+            // ------------------------------------------------------
+
+            PetscReal     ***alpha, ***aj;
+            Cmpnts        ***eta;
+
+            DMDAVecGetArray(mesh->fda, mesh->lJEta,        &eta);
+            DMDAVecGetArray(mesh->da,  aeqn->lAlpha,       &alpha);
+            DMDAVecGetArray(mesh->da,  mesh->lAj,          &aj);
+
+            // Define the specific horizontal plane where the section will be saved (e.g., jplane = 1)
+            PetscInt jplane     = 1;
+            PetscBool ownsPlane = (jplane >= ys && jplane < ye) ? PETSC_TRUE : PETSC_FALSE;
+
+            PetscInt slow_count = ze - zs; // mZ
+            PetscInt fast_count = xe - xs; // mX
+
+            std::vector<PetscReal> tile;
+            PetscReal lWL_sum = 0.0, gWL = 0.0;
+            
+            if(slow_count > 0 && fast_count > 0)
+            {
+                size_t tileSize = (size_t)slow_count * (size_t)fast_count;
+                tile.resize(tileSize, 0.0); 
+                
+                // 1. Local accumulation along the vertical direction j (my)
+                for (PetscInt k = zs; k < ze; k++)
+                {
+                    for (PetscInt i = xs; i < xe; i++)
+                    {
+                        PetscReal lcolumn = 0.0;
+                        for(PetscInt j = ys; j < ye; j++)
+                        {
+                            if (nMag(eta[k][j][i]) > 1e-12 && PetscAbsReal(aj[k][j][i]) > 1e-12) 
+                            {
+                                lcolumn += alpha[k][j][i] / (aj[k][j][i] * nMag(eta[k][j][i]));
+                            }
+                        }
+                        size_t idx = (size_t)(k - zs) * (size_t)fast_count + (size_t)(i - xs);
+                        tile[idx] = lcolumn;
+                    }
+                }
+
+                // 2. VERTICAL REDUCTION: Sum column contributions across the vertical communicator
+                std::vector<PetscReal> g_tile(tileSize);
+                MPI_Allreduce(tile.data(), g_tile.data(), (int)tileSize, MPIU_REAL, MPIU_SUM, v_comm);
+
+                // 3. Add geometric offset
+                for (size_t idx = 0; idx < tileSize; idx++)
+                {
+                    g_tile[idx] += mesh->bounds.zmin;
+                }
+
+                // CRITICAL CORRECTION: Only the processors that physically own the target 'jplane'
+                // keep the data for the upcoming Gather. All other processors clear their data
+                // to perfectly match the expectations of writeSectionTileGatherv.
+                if (ownsPlane)
+                {
+                    tile = std::move(g_tile);
+                    
+                    // 4. Compute local sum for global mean computation (Only counted once per column since only one proc owns the plane)
+                    for (size_t idx = 0; idx < tile.size(); idx++) {
+                        lWL_sum += tile[idx];
+                    }
+                }
+                else
+                {
+                    std::fill(tile.begin(), tile.end(), 0.0);
+                }
+            }
+
+            // Free the local communicator to prevent memory leaks
+            MPI_Comm_free(&v_comm);
+
+            // Reduce the local sum scalar across ALL global processors to calculate the mean
+            PetscReal gWL_sum = 0.0;
+            MPI_Allreduce(&lWL_sum, &gWL_sum, 1, MPIU_REAL, MPIU_SUM, mesh->MESH_COMM);
+            gWL = gWL_sum / (PetscReal)(mx * mz);
+
+            PetscPrintf(mesh->MESH_COMM, "Calculating and writing water level (mean = %e m)\n", (double)gWL);
+
+            DMDAVecRestoreArray(mesh->fda, mesh->lJEta,         &eta);
+            DMDAVecRestoreArray(mesh->da,  aeqn->lAlpha,       &alpha);
+            DMDAVecRestoreArray(mesh->da,  mesh->lAj,          &aj);
+
+            char fname[256];
+            word timeName      = getTimeName(clock);
+            word startTimeName = getStartTimeName(clock);
+            sprintf(fname, "./postProcessing/%s/waterLevel/%s/%s",
+                    mesh->meshName.c_str(), startTimeName.c_str(), timeName.c_str());
+
+            // We pass back the original 'ownsPlane' flag. 
+            // Now the shapes and offsets evaluated inside writeSectionTileGatherv will align 
+            // perfectly with the rest of the TOSCA framework.
+            writeSectionTileGatherv(mesh->MESH_COMM, fname, ownsPlane,
+                            zs, slow_count, mz,
+                            xs, fast_count, mx,
+                            1, tile.data(),
+                            "jSectionSaveWaterLevel");
+
+        }
+    }
+
+    return (0);
+}
+
+//***************************************************************************************************************//
+
 PetscErrorCode writeSections(acquisition_ *acquisition)
 {
     if(acquisition->isSectionsActive)
@@ -5332,7 +5553,7 @@ PetscErrorCode writeSections(acquisition_ *acquisition)
         if(flags->isAeqnActive) aeqn = acquisition->access->aeqn;
 
         DMDALocalInfo info = mesh->info;
-        PetscInt           mx = info.mx, my = info.my, mz = info.mz;
+        PetscInt      mx = info.mx, my = info.my, mz = info.mz;
 
         PetscMPIInt           rank;
         MPI_Comm_rank(mesh->MESH_COMM, &rank);
@@ -5674,7 +5895,7 @@ PetscErrorCode writeSections(acquisition_ *acquisition)
 //***************************************************************************************************************//
 
 //! \brief Gathers per-rank section tiles onto rank 0 and writes the assembled slice.
-static PetscErrorCode writeSectionTileGatherv
+PetscErrorCode writeSectionTileGatherv
 (
     MPI_Comm     comm,
     const char  *fname,

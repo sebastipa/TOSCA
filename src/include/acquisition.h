@@ -10,6 +10,7 @@
 #include "acquisition/ablAcquisition.h"
 #include "acquisition/keAcquisition.h"
 #include "acquisition/perturbAcquisition.h"
+#include "acquisition/multiphaseAcquisition.h"
 
 //! \brief Struct containing all acquisition data structures
 struct acquisition_
@@ -24,6 +25,7 @@ struct acquisition_
     dataABL       *statisticsABL;             //!< ABL statistics
     data3LM       *LM3;                       //!< 3LM statistics
     perturbFields *perturbABL;                //!< ABL perturbation fields for gravity waves
+    multiphase    *dataAeqn;                  //!< multiphase-related acquisition data
 
     // acquisition flags
     PetscInt      isProbesActive;
@@ -31,6 +33,7 @@ struct acquisition_
     PetscInt      isAverageABLActive;
     PetscInt      isAverage3LMActive;
     PetscInt      isPerturbABLActive;
+    PetscInt      isWaterLevelActive;
 
     access_       *access;                    //!< access database
 };
@@ -92,6 +95,15 @@ PetscErrorCode jSectionSaveScalar(mesh_ *mesh, sections *sec, PetscInt jplane, V
 PetscErrorCode kSectionSaveScalar(mesh_ *mesh, sections *sec, PetscInt kplane, Vec &V, const char* fieldName);
 
 PetscErrorCode userSectionSaveScalar(mesh_ *mesh, uSections *uSection, Vec &V, const char* fieldName);
+
+// WATER LEVEL ACQUISITION
+// ============================================================================================================= //
+
+//! \brief Initializes water level acquisition
+PetscErrorCode waterLevelInitialize(acquisition_ *acquisition);
+
+//! \brief Writes water level data
+PetscErrorCode writeWaterLevel(acquisition_ *acquisition);
 
 // FIELDS AVERAGES ACQUISITION
 // ============================================================================================================= //
@@ -198,3 +210,20 @@ PetscErrorCode averagingABLInitialize(domain_ *domain);
 
 //! \brief Write spatial averaged ABL statistics
 PetscErrorCode writeAveragingABL(domain_ *domain);
+
+//! \brief low-level section tiling
+PetscErrorCode writeSectionTileGatherv
+(
+    MPI_Comm     comm,
+    const char  *fname,
+    PetscBool    ownsPlane,
+    PetscInt     slow_start,
+    PetscInt     slow_count,
+    PetscInt     slow_size_global,
+    PetscInt     fast_start,
+    PetscInt     fast_count,
+    PetscInt     fast_size_global,
+    PetscInt     elem_doubles,
+    const void  *tile_buf,
+    const char  *errLabel
+);

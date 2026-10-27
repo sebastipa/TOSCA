@@ -10,6 +10,7 @@ typedef struct
   PetscInt               postProcessFields;
   PetscInt               writeRaster;
   PetscInt               samplingSections;
+  PetscInt               postProcessWaterLevel;
 
   PetscInt               postProcessPrecursor;
   precursor_             *precursor;
@@ -22,6 +23,9 @@ typedef struct
 
 //! \brief Reads binary fields and writes paraview data into XMF folder
 PetscErrorCode binary3DToXMF(domain_ *domain, postProcess *pp);
+
+//! \brief Reads binary j-wave level data and writes paraview data into XMF folder
+PetscErrorCode binaryJWaveLevelToXMF(domain_ *domain, postProcess *pp);
 
 //! \brief Reads binary i-section data and writes paraview data into XMF folder
 PetscErrorCode binaryISectionsToXMF(domain_ *domain);

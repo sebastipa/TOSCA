@@ -73,6 +73,7 @@ PetscErrorCode SetSolutionFlagsPrecursor(domain_ *domain)
     PetscInt isVgtRsActive          = 0;
     PetscInt isVgtQrActive          = 0;
     PetscInt isPerturbABLActive     = 0;
+    PetscInt isWaterLevelActive     = 0;
 
     flags->isAquisitionActive
     =
@@ -80,9 +81,17 @@ PetscErrorCode SetSolutionFlagsPrecursor(domain_ *domain)
     (
         isProbesActive + isSectionsActive + isAverageABLActive + isAverage3LMActive + isKEBudgetsActive +
         isAveragingActive + isPhaseAveragingActive + isQCritActive + isL2CritActive + isPerturbABLActive +
-        isVgtQgActive + isVgtRgActive + isVgtQsActive + isVgtRsActive + isVgtQrActive),
+        isVgtQgActive + isVgtRgActive + isVgtQsActive + isVgtRsActive + isVgtQrActive + isWaterLevelActive),
         1
     );
+
+    // do checks
+    if(isWaterLevelActive && !flags->isAeqnActive)
+    {
+        char error[512];
+        sprintf(error, "Water level computation requires -multiphase flag");
+        fatalErrorInFunction("InitializeFlags",  error);
+    }
 
     return(0);
 }

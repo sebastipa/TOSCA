@@ -337,6 +337,7 @@ PetscErrorCode SetSimulationFlags(flags_ *flags)
     PetscInt isPerturbABLActive     = 0;
     PetscInt PvCatalystActive       = 0;
     PetscInt continuityActive       = 0;
+    PetscInt isWaterLevelActive     = 0;
 
     PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-probes",           &isProbesActive,         PETSC_NULL);
     PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-sections",         &isSectionsActive,       PETSC_NULL);
@@ -356,15 +357,28 @@ PetscErrorCode SetSimulationFlags(flags_ *flags)
     PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-perturbABL",       &isPerturbABLActive,     PETSC_NULL);
     PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-pvCatalyst",       &PvCatalystActive,       PETSC_NULL);
     PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-computeContinuity",&continuityActive,       PETSC_NULL);
+    PetscOptionsGetInt(PETSC_NULL, PETSC_NULL, "-waterLevel",       &isWaterLevelActive,     PETSC_NULL);
 
     flags->isAquisitionActive
     =
-    PetscMin(
+    PetscMin
     (
-        isProbesActive + isSectionsActive + isAverageABLActive + isAverage3LMActive + isKEBudgetsActive +
-        isAveragingActive + isPhaseAveragingActive + isQCritActive + isVgtQgActive + isVgtRgActive + isVgtQsActive + isVgtRsActive + isVgtQrActive + isL2CritActive + isSourcesActive + isPerturbABLActive + PvCatalystActive + continuityActive),
+        (
+            isProbesActive + isSectionsActive + isAverageABLActive + isAverage3LMActive + isKEBudgetsActive +
+            isAveragingActive + isPhaseAveragingActive + isQCritActive + isVgtQgActive + isVgtRgActive + isVgtQsActive + 
+            isVgtRsActive + isVgtQrActive + isL2CritActive + isSourcesActive + isPerturbABLActive + PvCatalystActive + 
+            continuityActive + isWaterLevelActive
+        ),
         1
     );
+
+    // do checks 
+    if(isWaterLevelActive && !flags->isAeqnActive)
+    {
+        char error[512];
+        sprintf(error, "Water level computation requires -multiphase flag");
+        fatalErrorInFunction("InitializeFlags",  error);
+    }
 
     return(0);
 
