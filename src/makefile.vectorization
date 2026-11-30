@@ -1,0 +1,23 @@
+include makefile
+
+.DEFAULT_GOAL := vectorization-report
+
+VEC_REPORT_DIR ?= build/vectorization
+VEC_REPORT_FLAGS ?= -fopt-info-vec-all -fdiagnostics-color=never
+VEC_REPORT_LOGS := $(patsubst $(OBJ_DIR)/%.o,$(VEC_REPORT_DIR)/logs/%.log,$(sort $(OBJS_TOSCA) $(OBJS_PP)))
+
+.PHONY: vectorization-report vectorization-force
+
+vectorization-report: $(VEC_REPORT_LOGS)
+
+vectorization-force:
+
+$(VEC_REPORT_DIR)/logs/%.log: $(SRC_DIR)/%.c vectorization-force
+	@mkdir -p "$(dir $@)" "$(dir $(VEC_REPORT_DIR)/objects/$*.o)"
+	@printf 'Vectorization report: %s -> %s\n' "$<" "$@"
+	@if $(CC) -c "$<" -o "$(VEC_REPORT_DIR)/objects/$*.o" $(CFLAGS) $(CPPFLAGS) $(VEC_REPORT_FLAGS) > "$@" 2>&1; then \
+		:; \
+	else \
+		cat "$@"; \
+		exit 1; \
+	fi

@@ -3,6 +3,600 @@
 
 #include "ueqn_solvers.h"  
 
+struct MomentumFaceWorkspace
+{
+    Cmpnts *dc, *de, *dz, *velocity;
+    PetscReal *flux, *nuRho;
+
+    PetscErrorCode get(DM da, PetscInt capacity)
+    {
+        capacity = PetscMax(capacity, 1);
+        size = 14*capacity;
+        PetscErrorCode error = DMGetWorkArray(da, size, MPIU_REAL, &storage);
+        CHKERRQ(error);
+        dc = reinterpret_cast<Cmpnts*>(storage);
+        de = reinterpret_cast<Cmpnts*>(storage + 3*capacity);
+        dz = reinterpret_cast<Cmpnts*>(storage + 6*capacity);
+        velocity = reinterpret_cast<Cmpnts*>(storage + 9*capacity);
+        flux = storage + 12*capacity;
+        nuRho = storage + 13*capacity;
+        return 0;
+    }
+
+    PetscErrorCode restore(DM da)
+    {
+        return DMRestoreWorkArray(da, size, MPIU_REAL, &storage);
+    }
+
+private:
+    PetscInt size;
+    PetscReal *storage;
+};
+
+static inline void centralMomentumFaceRow
+(
+    PetscInt count, Cmpnts * __restrict divRow,
+    const Cmpnts *leftRow, const Cmpnts *rightRow, const PetscReal *fluxRow
+)
+{
+    for (PetscInt cell=0; cell<count; cell++)
+    {
+        Cmpnts velocity = centralVec(leftRow[cell], rightRow[cell]);
+        divRow[cell].x = fluxRow[cell] * velocity.x;
+        divRow[cell].y = fluxRow[cell] * velocity.y;
+        divRow[cell].z = fluxRow[cell] * velocity.z;
+    }
+}
+
+static inline void scaleMomentumFaceRow
+(
+    PetscInt count, Cmpnts * __restrict divRow,
+    const Cmpnts *velocityRow, const PetscReal *fluxRow
+)
+{
+    for (PetscInt cell=0; cell<count; cell++)
+    {
+        divRow[cell].x = fluxRow[cell] * velocityRow[cell].x;
+        divRow[cell].y = fluxRow[cell] * velocityRow[cell].y;
+        divRow[cell].z = fluxRow[cell] * velocityRow[cell].z;
+    }
+}
+
+template<PetscInt direction>
+static inline void addMomentumViscousFaceRow
+(
+    PetscInt count, Cmpnts * __restrict viscRow,
+    const Cmpnts *dcRow, const Cmpnts *deRow, const Cmpnts *dzRow,
+    const Cmpnts *csiRow, const Cmpnts *etaRow, const Cmpnts *zetRow,
+    const PetscReal *jacobianRow, const PetscReal *nuRhoRow
+)
+{
+    for (PetscInt cell=0; cell<count; cell++)
+    {
+        const Cmpnts &csi = csiRow[cell], &eta = etaRow[cell], &zet = zetRow[cell];
+        const Cmpnts &dc = dcRow[cell], &de = deRow[cell], &dz = dzRow[cell];
+        const Cmpnts &normal = direction==0 ? csi : (direction==1 ? eta : zet);
+        PetscReal g11 = csi.x * normal.x + csi.y * normal.y + csi.z * normal.z;
+        PetscReal g21 = eta.x * normal.x + eta.y * normal.y + eta.z * normal.z;
+        PetscReal g31 = zet.x * normal.x + zet.y * normal.y + zet.z * normal.z;
+        PetscReal r11 = dc.x * csi.x + de.x * eta.x + dz.x * zet.x;
+        PetscReal r21 = dc.y * csi.x + de.y * eta.x + dz.y * zet.x;
+        PetscReal r31 = dc.z * csi.x + de.z * eta.x + dz.z * zet.x;
+        PetscReal r12 = dc.x * csi.y + de.x * eta.y + dz.x * zet.y;
+        PetscReal r22 = dc.y * csi.y + de.y * eta.y + dz.y * zet.y;
+        PetscReal r32 = dc.z * csi.y + de.z * eta.y + dz.z * zet.y;
+        PetscReal r13 = dc.x * csi.z + de.x * eta.z + dz.x * zet.z;
+        PetscReal r23 = dc.y * csi.z + de.y * eta.z + dz.y * zet.z;
+        PetscReal r33 = dc.z * csi.z + de.z * eta.z + dz.z * zet.z;
+        viscRow[cell].x += (g11 * dc.x + g21 * de.x + g31 * dz.x + r11 * normal.x + r21 * normal.y + r31 * normal.z) * jacobianRow[cell] * nuRhoRow[cell];
+        viscRow[cell].y += (g11 * dc.y + g21 * de.y + g31 * dz.y + r12 * normal.x + r22 * normal.y + r32 * normal.z) * jacobianRow[cell] * nuRhoRow[cell];
+        viscRow[cell].z += (g11 * dc.z + g21 * de.z + g31 * dz.z + r13 * normal.x + r23 * normal.y + r33 * normal.z) * jacobianRow[cell] * nuRhoRow[cell];
+    }
+}
+
+static inline void addMomentumFluxDivergenceRow
+(
+    PetscInt count, Cmpnts * __restrict fpRow,
+    const Cmpnts *fluxIRow,
+    const Cmpnts *fluxJRow, const Cmpnts *fluxPrevJRow,
+    const Cmpnts *fluxKRow, const Cmpnts *fluxPrevKRow
+)
+{
+    for (PetscInt cell=0; cell<count; cell++)
+    {
+        fpRow[cell].x += fluxIRow[cell].x - fluxIRow[cell-1].x
+                      + fluxJRow[cell].x - fluxPrevJRow[cell].x
+                      + fluxKRow[cell].x - fluxPrevKRow[cell].x;
+        fpRow[cell].y += fluxIRow[cell].y - fluxIRow[cell-1].y
+                      + fluxJRow[cell].y - fluxPrevJRow[cell].y
+                      + fluxKRow[cell].y - fluxPrevKRow[cell].y;
+        fpRow[cell].z += fluxIRow[cell].z - fluxIRow[cell-1].z
+                      + fluxJRow[cell].z - fluxPrevJRow[cell].z
+                      + fluxKRow[cell].z - fluxPrevKRow[cell].z;
+    }
+}
+
+static inline void interpolateMomentumRhsRow
+(
+    PetscInt count, PetscReal scale,
+    Cmpnts * __restrict rhsRow,
+    const Cmpnts *fpRow, const Cmpnts *fpNextJRow, const Cmpnts *fpNextKRow,
+    const Cmpnts *csiRow, const Cmpnts *etaRow, const Cmpnts *etaNextJRow,
+    const Cmpnts *zetRow, const Cmpnts *zetNextKRow,
+    const PetscReal *iajRow, const PetscReal *jajRow, const PetscReal *kajRow
+)
+{
+    for (PetscInt cell=0; cell<count; cell++)
+    {
+        PetscReal v1, v2;
+
+        v1 = csiRow[cell].x * fpRow[cell].x + csiRow[cell].y * fpRow[cell].y + csiRow[cell].z * fpRow[cell].z;
+        v2 = csiRow[cell+1].x * fpRow[cell+1].x + csiRow[cell+1].y * fpRow[cell+1].y + csiRow[cell+1].z * fpRow[cell+1].z;
+        rhsRow[cell].x += scale * iajRow[cell] * central(v1, v2);
+
+        v1 = etaRow[cell].x * fpRow[cell].x + etaRow[cell].y * fpRow[cell].y + etaRow[cell].z * fpRow[cell].z;
+        v2 = etaNextJRow[cell].x * fpNextJRow[cell].x + etaNextJRow[cell].y * fpNextJRow[cell].y + etaNextJRow[cell].z * fpNextJRow[cell].z;
+        rhsRow[cell].y += scale * jajRow[cell] * central(v1, v2);
+
+        v1 = zetRow[cell].x * fpRow[cell].x + zetRow[cell].y * fpRow[cell].y + zetRow[cell].z * fpRow[cell].z;
+        v2 = zetNextKRow[cell].x * fpNextKRow[cell].x + zetNextKRow[cell].y * fpNextKRow[cell].y + zetNextKRow[cell].z * fpNextKRow[cell].z;
+        rhsRow[cell].z += scale * kajRow[cell] * central(v1, v2);
+    }
+}
+
+struct MomentumFaceContext
+{
+    ueqn_ *ueqn;
+    DivSchemeAccess divAccs;
+    Cmpnts ***ucont_o, ***rhoFace, ***divAlpha;
+    Cmpnts ***viscIBM1, ***viscIBM2, ***viscIBM3;
+    PetscReal ***alpha, ***lnu_t;
+    bool computeConvection, computeViscosity;
+    bool centralScheme[3], leftWall[3], rightWall[3], leftSlip[3], rightSlip[3];
+
+    MomentumFaceContext(ueqn_ *equation, const DivSchemeAccess &scheme, PetscInt formMode)
+    : ueqn(equation), divAccs(scheme),
+      computeConvection(formMode != 2), computeViscosity(formMode != 1),
+    centralScheme{equation->divSchemeCsi==divScheme_central,
+              equation->divSchemeEta==divScheme_central,
+              equation->divSchemeZet==divScheme_central},
+      leftWall{scheme.mesh->boundaryU.iLeft=="velocityWallFunction",
+               scheme.mesh->boundaryU.jLeft=="velocityWallFunction", false},
+      rightWall{scheme.mesh->boundaryU.iRight=="velocityWallFunction",
+                scheme.mesh->boundaryU.jRight=="velocityWallFunction", false},
+      leftSlip{scheme.mesh->boundaryU.iLeft=="slip",
+               scheme.mesh->boundaryU.jLeft=="slip",
+               scheme.mesh->boundaryU.kLeft=="slip"},
+      rightSlip{scheme.mesh->boundaryU.iRight=="slip",
+                scheme.mesh->boundaryU.jRight=="slip",
+                scheme.mesh->boundaryU.kRight=="slip"}
+    {}
+
+    void prepareIFaceRow(PetscInt k, PetscInt j, PetscInt begin, PetscInt end,
+        Cmpnts *viscRow, MomentumFaceWorkspace &work);
+    void prepareJFaceRow(PetscInt k, PetscInt j, PetscInt begin, PetscInt end,
+        Cmpnts *viscRow, MomentumFaceWorkspace &work);
+    void prepareKFaceRow(PetscInt k, PetscInt j, PetscInt begin, PetscInt end,
+        Cmpnts *viscRow, MomentumFaceWorkspace &work);
+};
+
+void MomentumFaceContext::prepareIFaceRow
+(
+    PetscInt k, PetscInt j, PetscInt begin, PetscInt end,
+    Cmpnts *viscRow, MomentumFaceWorkspace &work
+)
+{
+    flags_ *flags = ueqn->access->flags;
+    constants_ *cst = ueqn->access->constants;
+    const DMDALocalInfo &info = divAccs.mesh->info;
+    PetscReal dudc, dude, dudz, dvdc, dvde, dvdz, dwdc, dwde, dwdz;
+    PetscScalar rho_f = 1.0, flux;
+
+    for (PetscInt i=begin; i<end; i++)
+    {
+        const PetscInt cell = i-begin;
+        // i faces
+        // viscous setup (skip when conv-only: fields only needed for visc)
+        if(computeViscosity)
+        {
+            // compute cartesian velocity derivatives w.r.t. curvilinear coords
+            Compute_du_i (divAccs.mesh, i, j, k, divAccs.mx, divAccs.my, divAccs.mz, divAccs.ucat, divAccs.nvert, divAccs.meshTag, &dudc, &dvdc, &dwdc, &dude, &dvde, &dwde, &dudz, &dvdz, &dwdz);
+            work.dc[cell] = {dudc, dvdc, dwdc};
+            work.de[cell] = {dude, dvde, dwde};
+            work.dz[cell] = {dudz, dvdz, dwdz};
+        }
+
+        if(flags->isAeqnActive)
+        {
+            rho_f = rhoFace[k][j][i].x;
+            flux  = (-divAlpha[k][j][i].x - ucont_o[k][j][i].x) * cst->rho + cst->rhoWater * divAlpha[k][j][i].x;
+        }
+        else
+        {
+            flux  = - divAccs.ucont[k][j][i].x;
+        }
+
+        if(computeConvection) work.flux[cell] = flux;
+
+        // divergence (skip when visc-only)
+        if(computeConvection && !centralScheme[0])
+        {
+            PetscInt    iL, iR;
+            PetscReal denom;
+            getFace2Cell4StencilCsi(divAccs.mesh, k, j, i, divAccs.mx, &iL, &iR, &denom, divAccs.nvert, divAccs.meshTag);
+
+            // Update context for this face
+            divAccs.k    = k;  divAccs.j  = j; divAccs.i = i;
+            divAccs.iL   = iL; divAccs.iR = iR;
+            divAccs.wavespeed = divAccs.ucont[k][j][i].x;
+            divAccs.flux = flux;
+
+            // always use 2-point central differencing at overset interpolated faces
+            if(isOversetIFace(k, j, i, i+1, divAccs.meshTag))
+            {
+                work.velocity[cell] = centralVec(divAccs.ucat[k][j][i], divAccs.ucat[k][j][i+1]);
+            }
+            else
+            {
+                work.velocity[cell] = ueqn->divSchemeCsi(&divAccs, 0);
+            }
+        }
+
+        // viscous accumulation (skip when conv-only)
+        if(computeViscosity)
+        {
+            PetscReal nuEff, nut, nu;
+            if(flags->isAeqnActive)
+            {
+                PetscReal alpha_face = central(alpha[k][j][i], alpha[k][j][i+1]);
+                nu                   = alpha_face * cst->nuWater + (1.0 - alpha_face) * cst->nu;
+            }
+            else
+            {
+                nu = cst->nu;
+            }
+
+            // viscous terms
+            if
+            (
+                ueqn->access->flags->isLesActive
+            )
+            {
+
+                nut   = 0.5 * (lnu_t[k][j][i] + lnu_t[k][j][i+1]);
+
+                // wall model i-left patch
+                if
+                (
+                        (leftWall[0] && i==0) ||
+                        (rightWall[0] && i==divAccs.mx-2)
+                )
+                {
+                    viscRow[i].x = - ueqn->iLWM->tauWall.x[k-info.zs][j-info.ys];
+                    viscRow[i].y = - ueqn->iLWM->tauWall.y[k-info.zs][j-info.ys];
+                    viscRow[i].z = - ueqn->iLWM->tauWall.z[k-info.zs][j-info.ys];
+
+                    nuEff = nu;
+                }
+                // slip boundary condition on U (set nuEff to 0)
+                else if
+                (
+                    (leftSlip[0] && i==0) ||
+                    (rightSlip[0] && i==divAccs.mx-2)
+                )
+                {
+                    nuEff = 0.0;
+                }
+                else
+                {
+                    nuEff = nu + nut;
+                }
+
+                if(isIBMFluidIFace(k, j, i, i+1, divAccs.nvert))
+                {
+                    if(ueqn->access->ibm->wallShearOn)
+                    {
+                        if(isIBMFluidCell(k, j, i, divAccs.nvert))
+                        {
+                            viscRow[i] = nSet(viscIBM1[k][j][i]);
+                        }
+                        else if(isIBMFluidCell(k, j, i+1, divAccs.nvert))
+                        {
+                            viscRow[i] = nSet(viscIBM1[k][j][i+1]);
+                        }
+
+                        nuEff = 0;
+                    }
+                    else
+                    {
+                        nuEff = nu + nut;
+                    }
+
+                }
+            }
+            else
+            {
+                nuEff = nu;
+            }
+
+            work.nuRho[cell] = nuEff*rho_f;
+        }
+    }
+}
+
+void MomentumFaceContext::prepareJFaceRow
+(
+    PetscInt k, PetscInt j, PetscInt begin, PetscInt end,
+    Cmpnts *viscRow, MomentumFaceWorkspace &work
+)
+{
+    flags_ *flags = ueqn->access->flags;
+    constants_ *cst = ueqn->access->constants;
+    const DMDALocalInfo &info = divAccs.mesh->info;
+    PetscReal dudc, dude, dudz, dvdc, dvde, dvdz, dwdc, dwde, dwdz;
+    PetscScalar rho_f = 1.0, flux;
+
+    for (PetscInt i=begin; i<end; i++)
+    {
+        const PetscInt cell = i-begin;
+        // j faces
+        // viscous setup (skip when conv-only)
+        if(computeViscosity)
+        {
+            // compute cartesian velocity derivatives w.r.t. curvilinear coords
+            Compute_du_j (divAccs.mesh, i, j, k, divAccs.mx, divAccs.my, divAccs.mz, divAccs.ucat, divAccs.nvert, divAccs.meshTag, &dudc, &dvdc, &dwdc, &dude, &dvde, &dwde, &dudz, &dvdz, &dwdz);
+            work.dc[cell] = {dudc, dvdc, dwdc};
+            work.de[cell] = {dude, dvde, dwde};
+            work.dz[cell] = {dudz, dvdz, dwdz};
+        }
+
+        if(flags->isAeqnActive)
+        {
+            rho_f = rhoFace[k][j][i].y;
+            flux  = ((-divAlpha[k][j][i].y - ucont_o[k][j][i].y) * cst->rho + cst->rhoWater * divAlpha[k][j][i].y);
+        }
+        else
+        {
+            flux  = - divAccs.ucont[k][j][i].y;
+        }
+
+        if(computeConvection) work.flux[cell] = flux;
+
+        // divergence (skip when visc-only)
+        if(computeConvection && !centralScheme[1])
+        {
+            PetscInt    jL, jR;
+            PetscReal denom;
+            getFace2Cell4StencilEta(divAccs.mesh, k, j, i, divAccs.my, &jL, &jR, &denom, divAccs.nvert, divAccs.meshTag);
+
+            // Update context for this face
+            divAccs.k = k;   divAccs.j  = j; divAccs.i = i;
+            divAccs.jL = jL; divAccs.jR = jR;
+            divAccs.wavespeed = divAccs.ucont[k][j][i].y;
+            divAccs.flux = flux;
+
+            // always use 2-point central differencing at overset interpolated faces
+            if(isOversetJFace(k, j, i, j+1, divAccs.meshTag))
+            {
+                work.velocity[cell] = centralVec(divAccs.ucat[k][j][i], divAccs.ucat[k][j+1][i]);
+            }
+            else
+            {
+                work.velocity[cell] = ueqn->divSchemeEta(&divAccs, 1);
+            }
+        }
+
+        // viscous accumulation (skip when conv-only)
+        if(computeViscosity)
+        {
+            PetscReal nuEff, nut, nu;
+            if(flags->isAeqnActive)
+            {
+                PetscReal alpha_face = 0.5 * (alpha[k][j][i] + alpha[k][j+1][i]);
+                nu                   = alpha_face * cst->nuWater + (1.0 - alpha_face) * cst->nu;
+            }
+            else
+            {
+                nu = cst->nu;
+            }
+
+            if
+            (
+                ueqn->access->flags->isLesActive
+            )
+            {
+
+                nut = 0.5 * (lnu_t[k][j][i] + lnu_t[k][j+1][i]);
+
+                // wall model j-left patch
+                if
+                (
+                        (leftWall[1] && j==0) ||
+                        (rightWall[1] && j==divAccs.my-2)
+                )
+                {
+                    viscRow[i].x = - ueqn->jLWM->tauWall.x[k-info.zs][i-info.xs];
+                    viscRow[i].y = - ueqn->jLWM->tauWall.y[k-info.zs][i-info.xs];
+                    viscRow[i].z = - ueqn->jLWM->tauWall.z[k-info.zs][i-info.xs];
+
+                    nuEff = nu;
+                }
+                // slip boundary condition on U (set nuEff to 0)
+                else if
+                (
+                    (leftSlip[1] && j==0) ||
+                    (rightSlip[1] && j==divAccs.my-2)
+                )
+                {
+                    nuEff = 0.0;
+                }
+                else
+                {
+                    nuEff = nu + nut;
+                }
+
+                if(isIBMFluidJFace(k, j, i, j+1, divAccs.nvert))
+                {
+                    if(ueqn->access->ibm->wallShearOn)
+                    {
+
+                        if(isIBMFluidCell(k, j, i, divAccs.nvert))
+                        {
+                            viscRow[i] = nSet(viscIBM2[k][j][i]);
+                        }
+                        else if(isIBMFluidCell(k, j+1, i, divAccs.nvert))
+                        {
+                            viscRow[i] = nSet(viscIBM2[k][j+1][i]);
+                        }
+
+                        nuEff = 0;
+                    }
+                    else
+                    {
+                        nuEff = nu + nut;
+                    }
+
+                }
+            }
+            else
+            {
+                nuEff = nu;
+            }
+
+            work.nuRho[cell] = nuEff*rho_f;
+        }
+    }
+}
+
+void MomentumFaceContext::prepareKFaceRow
+(
+    PetscInt k, PetscInt j, PetscInt begin, PetscInt end,
+    Cmpnts *viscRow, MomentumFaceWorkspace &work
+)
+{
+    flags_ *flags = ueqn->access->flags;
+    constants_ *cst = ueqn->access->constants;
+    const DMDALocalInfo &info = divAccs.mesh->info;
+    PetscReal dudc, dude, dudz, dvdc, dvde, dvdz, dwdc, dwde, dwdz;
+    PetscScalar rho_f = 1.0, flux;
+
+    for (PetscInt i=begin; i<end; i++)
+    {
+        const PetscInt cell = i-begin;
+        // k faces
+        // viscous setup (skip when conv-only)
+        if(computeViscosity)
+        {
+            // compute cartesian velocity derivatives w.r.t. curvilinear coords
+            Compute_du_k (divAccs.mesh, i, j, k, divAccs.mx, divAccs.my, divAccs.mz, divAccs.ucat, divAccs.nvert, divAccs.meshTag, &dudc, &dvdc, &dwdc, &dude, &dvde, &dwde, &dudz, &dvdz, &dwdz);
+            work.dc[cell] = {dudc, dvdc, dwdc};
+            work.de[cell] = {dude, dvde, dwde};
+            work.dz[cell] = {dudz, dvdz, dwdz};
+        }
+
+        if(flags->isAeqnActive)
+        {
+            rho_f = rhoFace[k][j][i].z;
+            flux  = ((-divAlpha[k][j][i].z - ucont_o[k][j][i].z) * cst->rho + cst->rhoWater * divAlpha[k][j][i].z);
+        }
+        else
+        {
+            flux  = - divAccs.ucont[k][j][i].z;
+        }
+
+        if(computeConvection) work.flux[cell] = flux;
+
+        // divergence (skip when visc-only)
+        if(computeConvection && !centralScheme[2])
+        {
+            PetscInt    kL, kR;
+            PetscReal denom;
+            getFace2Cell4StencilZet(divAccs.mesh, k, j, i, divAccs.mz, &kL, &kR, &denom, divAccs.nvert, divAccs.meshTag);
+
+            // Update context for this face
+            divAccs.k = k;   divAccs.j  = j; divAccs.i = i;
+            divAccs.kL = kL; divAccs.kR = kR;
+            divAccs.wavespeed = divAccs.ucont[k][j][i].z;
+            divAccs.flux = flux;
+
+            // always use 2-point central differencing at overset interpolated faces
+            if(isOversetKFace(k, j, i, k+1, divAccs.meshTag))
+            {
+                work.velocity[cell] = centralVec(divAccs.ucat[k][j][i], divAccs.ucat[k+1][j][i]);
+            }
+            else
+            {
+                work.velocity[cell] = ueqn->divSchemeZet(&divAccs, 2);
+            }
+        }
+
+        // viscous accumulation (skip when conv-only)
+        if(computeViscosity)
+        {
+            PetscReal nuEff, nut, nu;
+            if(flags->isAeqnActive)
+            {
+                PetscReal alpha_face = 0.5 * (alpha[k][j][i] + alpha[k+1][j][i]);
+                nu                   = alpha_face * cst->nuWater + (1.0 - alpha_face) * cst->nu;
+            }
+            else
+            {
+                nu = cst->nu;
+            }
+
+            if
+            (
+                ueqn->access->flags->isLesActive
+            )
+            {
+                nut = 0.5 * (lnu_t[k][j][i] + lnu_t[k+1][j][i]);
+
+                // slip boundary condition on U (set nuEff to 0)
+                if
+                (
+                    (leftSlip[2] && k==0) ||
+                    (rightSlip[2] && k==divAccs.mz-2)
+                )
+                {
+                    nuEff = 0.0;
+                }
+                else
+                {
+                    nuEff = nu + nut;
+                }
+
+                if(isIBMFluidKFace(k, j, i, k+1, divAccs.nvert))
+                {
+                    if(ueqn->access->ibm->wallShearOn)
+                    {
+                        if(isIBMFluidCell(k, j, i, divAccs.nvert))
+                        {
+                            viscRow[i] = nSet(viscIBM3[k][j][i]);
+                        }
+                        else if(isIBMFluidCell(k+1, j, i, divAccs.nvert))
+                        {
+                            viscRow[i] = nSet(viscIBM3[k+1][j][i]);
+                        }
+
+                        nuEff = 0;
+                    }
+                    else
+                    {
+                        nuEff = nu + nut;
+                    }
+
+                }
+            }
+            else
+            {
+                nuEff = nu;
+            }
+
+            work.nuRho[cell] = nuEff*rho_f;
+        }
+    }
+}
+
 PetscErrorCode FormU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
 {
     // Diffusion + convection terms of the momentum right hand side at cell faces. 
@@ -34,7 +628,7 @@ PetscErrorCode FormU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
     PetscInt         lxs, lxe, lys, lye, lzs, lze;
     PetscInt         i, j, k;
 
-    Cmpnts           ***ucont, ***ucat, ***ucont_o;
+    Cmpnts           ***ucont, ***ucat, ***ucont_o = nullptr;
 
     Cmpnts           ***csi,  ***eta,  ***zet;
     Cmpnts           ***icsi, ***ieta, ***izet;
@@ -42,26 +636,16 @@ PetscErrorCode FormU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
     Cmpnts           ***kcsi, ***keta, ***kzet;
     Cmpnts           ***cent;
 
-    PetscReal        ***nvert, ***lnu_t,  ***alpha, ***meshTag;
+    PetscReal        ***nvert, ***lnu_t = nullptr,  ***alpha = nullptr, ***meshTag;
 
-    Cmpnts           ***div1,  ***div2,  ***div3, ***divAlpha;
+    Cmpnts           ***div1,  ***div2,  ***div3, ***divAlpha = nullptr;
     Cmpnts           ***visc1, ***visc2, ***visc3;
-    Cmpnts           ***viscIBM1, ***viscIBM2, ***viscIBM3;
-    Cmpnts           ***rhs,   ***fp,    ***limiter, ***rhoFace, ***rhoFace_o;
+    Cmpnts           ***viscIBM1 = nullptr, ***viscIBM2 = nullptr, ***viscIBM3 = nullptr;
+    Cmpnts           ***rhs,   ***fp,    ***limiter, ***rhoFace = nullptr, ***rhoFace_o;
     PetscReal        ***aj,    ***iaj,   ***jaj, ***kaj;
 
-    PetscReal        dudc, dude, dudz, dvdc, dvde, dvdz, dwdc, dwde, dwdz;
-    PetscReal        csi0, csi1, csi2, eta0, eta1, eta2, zet0, zet1, zet2;
-    PetscReal        g11, g21, g31;
-    PetscReal        r11, r21, r31,
-                     r12, r22, r32,
-                     r13, r23, r33;
-
-    PetscScalar      solid  = 0.5, 
-                     rho_f  = 1.0, 
-                     source = 0.0,
-                     flux,
-                     dt    = ueqn->access->clock->dt;
+    const bool computeConvection = formMode != 2;
+    const bool computeViscosity = formMode != 1;
 
     // indices for internal cells
     lxs = xs; if (lxs==0) lxs++; lxe = xe; if (lxe==mx) lxe--;
@@ -105,8 +689,8 @@ PetscErrorCode FormU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
     // ---------------------------------------------------------------------- //
 
     VecSet(ueqn->lFp,   0.0);
-    if(formMode != 2) { VecSet(ueqn->lDiv1,  0.0); VecSet(ueqn->lDiv2,  0.0); VecSet(ueqn->lDiv3,  0.0); }
-    if(formMode != 1) { VecSet(ueqn->lVisc1, 0.0); VecSet(ueqn->lVisc2, 0.0); VecSet(ueqn->lVisc3, 0.0); }
+    if(computeConvection) { VecSet(ueqn->lDiv1,  0.0); VecSet(ueqn->lDiv2,  0.0); VecSet(ueqn->lDiv3,  0.0); }
+    if(computeViscosity) { VecSet(ueqn->lVisc1, 0.0); VecSet(ueqn->lVisc2, 0.0); VecSet(ueqn->lVisc3, 0.0); }
 
     // get distributed arrays
     DMDAVecGetArray(fda, ueqn->lDiv1, &div1);
@@ -183,7 +767,7 @@ PetscErrorCode FormU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
     }
 
     // Setup divergence scheme context (initialize once to avoid runtime branching)
-    DivSchemeAccess divAccs;
+    DivSchemeAccess divAccs{};
     divAccs.mesh      = mesh;
     divAccs.ucat      = ucat;
     divAccs.ucont     = ucont;
@@ -199,466 +783,79 @@ PetscErrorCode FormU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
     divAccs.mz        = mz;
     divAccs.hyperVisc = ueqn->hyperVisc;
 
-    for (k=zs; k<ze; k++)
+    MomentumFaceWorkspace work;
+    PetscErrorCode error = work.get(da, lxe-xs);
+    CHKERRQ(error);
+
+    MomentumFaceContext faces(ueqn, divAccs, formMode);
+    faces.ucont_o = ucont_o;
+    faces.rhoFace = rhoFace;
+    faces.divAlpha = divAlpha;
+    faces.viscIBM1 = viscIBM1;
+    faces.viscIBM2 = viscIBM2;
+    faces.viscIBM3 = viscIBM3;
+    faces.alpha = alpha;
+    faces.lnu_t = lnu_t;
+
+    for (k=lzs; k<lze; k++)
     {
-        for (j=ys; j<ye; j++)
+        for (j=lys; j<lye; j++)
         {
-            for (i=xs; i<xe; i++)
+            faces.prepareIFaceRow(k, j, xs, lxe, visc1[k][j], work);
+            if(computeConvection)
             {
-                if(i==mx-1 || j==my-1 || k==mz-1) continue;
-
-                // i faces 
-                if(j!=0 && k!=0)
-                {
-                    // viscous setup (skip when conv-only: fields only needed for visc)
-                    PetscReal ajc = 0.0;
-                    
-                    if(formMode != 1)
-                    {
-                        ajc = iaj[k][j][i];
-
-                        // get face normals
-                        csi0 = icsi[k][j][i].x, csi1 = icsi[k][j][i].y, csi2 = icsi[k][j][i].z;
-                        eta0 = ieta[k][j][i].x, eta1 = ieta[k][j][i].y, eta2 = ieta[k][j][i].z;
-                        zet0 = izet[k][j][i].x, zet1 = izet[k][j][i].y, zet2 = izet[k][j][i].z;
-
-                        // compute cartesian velocity derivatives w.r.t. curvilinear coords
-                        Compute_du_i (mesh, i, j, k, mx, my, mz, ucat, nvert, meshTag, &dudc, &dvdc, &dwdc, &dude, &dvde, &dwde, &dudz, &dvdz, &dwdz);
-
-                        // compute metric tensor - WARNING: there is a factor of 1/J^2 if using face area vectors
-                        //                                  must multiply for ajc in viscous term!!!
-                        g11 = csi0 * csi0 + csi1 * csi1 + csi2 * csi2;
-                        g21 = eta0 * csi0 + eta1 * csi1 + eta2 * csi2;
-                        g31 = zet0 * csi0 + zet1 * csi1 + zet2 * csi2;
-
-                        // compute cartesian velocity derivatives w.r.t. cartesian coords
-                        r11 = dudc * csi0 + dude * eta0 + dudz * zet0;    //du_dx / J -> another factor of / J is added in the viscous term
-                        r21 = dvdc * csi0 + dvde * eta0 + dvdz * zet0;    //dv_dx / J -> another factor of / J is added in the viscous term
-                        r31 = dwdc * csi0 + dwde * eta0 + dwdz * zet0;    //dw_dx / J -> another factor of / J is added in the viscous term
-
-                        r12 = dudc * csi1 + dude * eta1 + dudz * zet1;
-                        r22 = dvdc * csi1 + dvde * eta1 + dvdz * zet1;
-                        r32 = dwdc * csi1 + dwde * eta1 + dwdz * zet1;
-
-                        r13 = dudc * csi2 + dude * eta2 + dudz * zet2;
-                        r23 = dvdc * csi2 + dvde * eta2 + dvdz * zet2;
-                        r33 = dwdc * csi2 + dwde * eta2 + dwdz * zet2;
-                    }
-
-                    if(flags->isAeqnActive)
-                    {
-                        rho_f = rhoFace[k][j][i].x;
-                        flux  = (-divAlpha[k][j][i].x - ucont_o[k][j][i].x) * cst->rho + cst->rhoWater * divAlpha[k][j][i].x;
-                    }
-                    else
-                    {
-                        flux  = - ucont[k][j][i].x;
-                    }
-
-                    // divergence (skip when visc-only)
-                    if(formMode != 2)
-                    {
-                        PetscInt    iL, iR;
-                        PetscReal denom;
-                        getFace2Cell4StencilCsi(mesh, k, j, i, mx, &iL, &iR, &denom, nvert, meshTag);
-
-                        // Update context for this face
-                        divAccs.k    = k;  divAccs.j  = j; divAccs.i = i;
-                        divAccs.iL   = iL; divAccs.iR = iR;
-                        divAccs.wavespeed = ucont[k][j][i].x;
-                        divAccs.flux = flux;
-
-                        // always use 2-point central differencing at overset interpolated faces
-                        if(isOversetIFace(k, j, i, i+1, meshTag))
-                        {
-                            div1[k][j][i] = nScale(flux, centralVec(ucat[k][j][i], ucat[k][j][i+1]));
-                        }
-                        else
-                        {
-                            div1[k][j][i] = nScale(flux, ueqn->divSchemeCsi(&divAccs, 0));
-                        }
-                    } 
-
-                    // viscous accumulation (skip when conv-only)
-                    if(formMode != 1)
-                    {
-                        PetscReal nuEff, nut, nu;
-                        if(flags->isAeqnActive)
-                        {
-                            PetscReal alpha_face = central(alpha[k][j][i], alpha[k][j][i+1]);
-                            nu                   = alpha_face * cst->nuWater + (1.0 - alpha_face) * cst->nu;
-                        }
-                        else
-                        {
-                            nu = cst->nu;
-                        }
-
-                        // viscous terms
-                        if
-                        (
-                            ueqn->access->flags->isLesActive
-                        )
-                        {
-
-                            nut   = 0.5 * (lnu_t[k][j][i] + lnu_t[k][j][i+1]);
-
-                            // wall model i-left patch
-                            if
-                            (
-                                    (mesh->boundaryU.iLeft=="velocityWallFunction"  && i==0) ||
-                                    (mesh->boundaryU.iRight=="velocityWallFunction" && i==mx-2)
-                            )
-                            {
-                                visc1[k][j][i].x = - ueqn->iLWM->tauWall.x[k-zs][j-ys];
-                                visc1[k][j][i].y = - ueqn->iLWM->tauWall.y[k-zs][j-ys];
-                                visc1[k][j][i].z = - ueqn->iLWM->tauWall.z[k-zs][j-ys];
-
-                                nuEff = nu;
-                            }
-                            // slip boundary condition on U (set nuEff to 0)
-                            else if
-                            (
-                                (mesh->boundaryU.iLeft =="slip" && i==0   ) ||
-                                (mesh->boundaryU.iRight=="slip" && i==mx-2)
-                            )
-                            {
-                                nuEff = 0.0;
-                            }
-                            else
-                            {
-                                nuEff = nu + nut;
-                            }
-
-                            if(isIBMFluidIFace(k, j, i, i+1, nvert))
-                            {
-                                if(ueqn->access->ibm->wallShearOn)
-                                {
-                                    if(isIBMFluidCell(k, j, i, nvert))
-                                    {
-                                        visc1[k][j][i] = nSet(viscIBM1[k][j][i]);
-                                    }
-                                    else if(isIBMFluidCell(k, j, i+1, nvert))
-                                    {
-                                        visc1[k][j][i] = nSet(viscIBM1[k][j][i+1]);
-                                    }
-
-                                    nuEff = 0;
-                                }
-                                else
-                                {
-                                    nuEff = nu + nut;
-                                }
-
-                            }
-                        }
-                        else
-                        {
-                            nuEff = nu;
-                        }
-
-                        // note: 1/J is the original term, here terms arrive already with a factor of 1/J^2 so actually we multiply for J (ajc)
-                        visc1[k][j][i].x += (g11 * dudc + g21 * dude + g31 * dudz + r11 * csi0 + r21 * csi1 + r31 * csi2) * ajc * (nuEff*rho_f);
-                        visc1[k][j][i].y += (g11 * dvdc + g21 * dvde + g31 * dvdz + r12 * csi0 + r22 * csi1 + r32 * csi2) * ajc * (nuEff*rho_f);
-                        visc1[k][j][i].z += (g11 * dwdc + g21 * dwde + g31 * dwdz + r13 * csi0 + r23 * csi1 + r33 * csi2) * ajc * (nuEff*rho_f);
-                    }
-                }
-
-                // j faces 
-                if(i!=0 && k!=0)
-                {
-                    // viscous setup (skip when conv-only)
-                    PetscReal ajc = 0.0;
-
-                    if(formMode != 1)
-                    {
-                        ajc = jaj[k][j][i];
-
-                        // get face normals
-                        csi0 = jcsi[k][j][i].x, csi1 = jcsi[k][j][i].y, csi2 = jcsi[k][j][i].z;
-                        eta0 = jeta[k][j][i].x, eta1 = jeta[k][j][i].y, eta2 = jeta[k][j][i].z;
-                        zet0 = jzet[k][j][i].x, zet1 = jzet[k][j][i].y, zet2 = jzet[k][j][i].z;
-
-                        // compute cartesian velocity derivatives w.r.t. curvilinear coords
-                        Compute_du_j (mesh, i, j, k, mx, my, mz, ucat, nvert, meshTag, &dudc, &dvdc, &dwdc, &dude, &dvde, &dwde, &dudz, &dvdz, &dwdz);
-
-                        // compute metric tensor
-                        g11 = csi0 * eta0 + csi1 * eta1 + csi2 * eta2;
-                        g21 = eta0 * eta0 + eta1 * eta1 + eta2 * eta2;
-                        g31 = zet0 * eta0 + zet1 * eta1 + zet2 * eta2;
-
-                        // compute cartesian velocity derivatives w.r.t. cartesian coords
-                        r11 = dudc * csi0 + dude * eta0 + dudz * zet0;
-                        r21 = dvdc * csi0 + dvde * eta0 + dvdz * zet0;
-                        r31 = dwdc * csi0 + dwde * eta0 + dwdz * zet0;
-
-                        r12 = dudc * csi1 + dude * eta1 + dudz * zet1;
-                        r22 = dvdc * csi1 + dvde * eta1 + dvdz * zet1;
-                        r32 = dwdc * csi1 + dwde * eta1 + dwdz * zet1;
-
-                        r13 = dudc * csi2 + dude * eta2 + dudz * zet2;
-                        r23 = dvdc * csi2 + dvde * eta2 + dvdz * zet2;
-                        r33 = dwdc * csi2 + dwde * eta2 + dwdz * zet2;
-                    }
-
-                    if(flags->isAeqnActive)
-                    {
-                        rho_f = rhoFace[k][j][i].y;
-                        flux  = ((-divAlpha[k][j][i].y - ucont_o[k][j][i].y) * cst->rho + cst->rhoWater * divAlpha[k][j][i].y);
-                    }
-                    else
-                    {
-                        flux  = - ucont[k][j][i].y;
-                    }
-
-                    // divergence (skip when visc-only)
-                    if(formMode != 2)
-                    {
-                        PetscInt    jL, jR;
-                        PetscReal denom;
-                        getFace2Cell4StencilEta(mesh, k, j, i, my, &jL, &jR, &denom, nvert, meshTag);
-
-                        // Update context for this face
-                        divAccs.k = k;   divAccs.j  = j; divAccs.i = i;
-                        divAccs.jL = jL; divAccs.jR = jR;
-                        divAccs.wavespeed = ucont[k][j][i].y;
-                        divAccs.flux = flux;
-
-                        // always use 2-point central differencing at overset interpolated faces
-                        if(isOversetJFace(k, j, i, j+1, meshTag))
-                        {
-                            div2[k][j][i] = nScale(flux, centralVec(ucat[k][j][i], ucat[k][j+1][i]));
-                        }
-                        else
-                        {
-                            div2[k][j][i] = nScale(flux, ueqn->divSchemeEta(&divAccs, 1));
-                        }
-                    } 
-
-                    // viscous accumulation (skip when conv-only)
-                    if(formMode != 1)
-                    {
-                        PetscReal nuEff, nut, nu;
-                        if(flags->isAeqnActive)
-                        {
-                            PetscReal alpha_face = 0.5 * (alpha[k][j][i] + alpha[k][j+1][i]);
-                            nu                   = alpha_face * cst->nuWater + (1.0 - alpha_face) * cst->nu;
-                        }
-                        else
-                        {
-                            nu = cst->nu;
-                        }
-                        
-                        if
-                        (
-                            ueqn->access->flags->isLesActive
-                        )
-                        {
-
-                            nut = 0.5 * (lnu_t[k][j][i] + lnu_t[k][j+1][i]);
-
-                            // wall model j-left patch
-                            if
-                            (
-                                    (mesh->boundaryU.jLeft=="velocityWallFunction" && j==0) ||
-                                    (mesh->boundaryU.jRight=="velocityWallFunction" && j==my-2)
-                            )
-                            {
-                                visc2[k][j][i].x = - ueqn->jLWM->tauWall.x[k-zs][i-xs];
-                                visc2[k][j][i].y = - ueqn->jLWM->tauWall.y[k-zs][i-xs];
-                                visc2[k][j][i].z = - ueqn->jLWM->tauWall.z[k-zs][i-xs];
-
-                                nuEff = nu;
-                            }
-                            // slip boundary condition on U (set nuEff to 0)
-                            else if
-                            (
-                                (mesh->boundaryU.jLeft =="slip" && j==0   ) ||
-                                (mesh->boundaryU.jRight=="slip" && j==my-2)
-                            )
-                            {
-                                nuEff = 0.0;
-                            }
-                            else
-                            {
-                                nuEff = nu + nut;
-                            }
-
-                            if(isIBMFluidJFace(k, j, i, j+1, nvert))
-                            {
-                                if(ueqn->access->ibm->wallShearOn)
-                                {
-
-                                    if(isIBMFluidCell(k, j, i, nvert))
-                                    {
-                                        visc2[k][j][i] = nSet(viscIBM2[k][j][i]);
-                                    }
-                                    else if(isIBMFluidCell(k, j+1, i, nvert))
-                                    {
-                                        visc2[k][j][i] = nSet(viscIBM2[k][j+1][i]);
-                                    }
-                                
-                                    nuEff = 0;
-                                }
-                                else
-                                {
-                                    nuEff = nu + nut;
-                                }
-
-                            }
-                        }
-                        else
-                        {
-                            nuEff = nu;
-                        }
-
-                        // note: 1/J is the original term, here terms arrive already with a factor of 1/J^2 so actually we multiply for J (ajc)
-                        visc2[k][j][i].x += (g11 * dudc + g21 * dude + g31 * dudz + r11 * eta0 + r21 * eta1 + r31 * eta2) * ajc * (nuEff*rho_f);
-                        visc2[k][j][i].y += (g11 * dvdc + g21 * dvde + g31 * dvdz + r12 * eta0 + r22 * eta1 + r32 * eta2) * ajc * (nuEff*rho_f);
-                        visc2[k][j][i].z += (g11 * dwdc + g21 * dwde + g31 * dwdz + r13 * eta0 + r23 * eta1 + r33 * eta2) * ajc * (nuEff*rho_f);
-                    } 
-                }
-
-                // k faces 
-                if(i!=0 && j!=0)
-                {
-                    // viscous setup (skip when conv-only)
-                    PetscReal ajc = 0.0;
-                    if(formMode != 1)
-                    {
-                        ajc = kaj[k][j][i];
-
-                        // get face normals
-                        csi0 = kcsi[k][j][i].x, csi1 = kcsi[k][j][i].y, csi2 = kcsi[k][j][i].z;
-                        eta0 = keta[k][j][i].x, eta1 = keta[k][j][i].y, eta2 = keta[k][j][i].z;
-                        zet0 = kzet[k][j][i].x, zet1 = kzet[k][j][i].y, zet2 = kzet[k][j][i].z;
-
-                        // compute cartesian velocity derivatives w.r.t. curvilinear coords
-                        Compute_du_k (mesh, i, j, k, mx, my, mz, ucat, nvert, meshTag, &dudc, &dvdc, &dwdc, &dude, &dvde, &dwde, &dudz, &dvdz, &dwdz);
-
-                        // compute metric tensor
-                        g11 = csi0 * zet0 + csi1 * zet1 + csi2 * zet2;
-                        g21 = eta0 * zet0 + eta1 * zet1 + eta2 * zet2;
-                        g31 = zet0 * zet0 + zet1 * zet1 + zet2 * zet2;
-
-                        // compute cartesian velocity derivatives w.r.t. cartesian coords
-                        r11 = dudc * csi0 + dude * eta0 + dudz * zet0;
-                        r21 = dvdc * csi0 + dvde * eta0 + dvdz * zet0;
-                        r31 = dwdc * csi0 + dwde * eta0 + dwdz * zet0;
-
-                        r12 = dudc * csi1 + dude * eta1 + dudz * zet1;
-                        r22 = dvdc * csi1 + dvde * eta1 + dvdz * zet1;
-                        r32 = dwdc * csi1 + dwde * eta1 + dwdz * zet1;
-
-                        r13 = dudc * csi2 + dude * eta2 + dudz * zet2;
-                        r23 = dvdc * csi2 + dvde * eta2 + dvdz * zet2;
-                        r33 = dwdc * csi2 + dwde * eta2 + dwdz * zet2;
-                    }
-
-                    if(flags->isAeqnActive)
-                    {
-                        rho_f = rhoFace[k][j][i].z;
-                        flux  = ((-divAlpha[k][j][i].z - ucont_o[k][j][i].z) * cst->rho + cst->rhoWater * divAlpha[k][j][i].z);
-                    }
-                    else
-                    {
-                        flux  = - ucont[k][j][i].z;
-                    }
-
-                    // divergence (skip when visc-only)
-                    if(formMode != 2)
-                    {
-                        PetscInt    kL, kR;
-                        PetscReal denom;
-                        getFace2Cell4StencilZet(mesh, k, j, i, mz, &kL, &kR, &denom, nvert, meshTag);
-
-                        // Update context for this face
-                        divAccs.k = k;   divAccs.j  = j; divAccs.i = i;
-                        divAccs.kL = kL; divAccs.kR = kR;
-                        divAccs.wavespeed = ucont[k][j][i].z;
-                        divAccs.flux = flux;
-
-                        // always use 2-point central differencing at overset interpolated faces
-                        if(isOversetKFace(k, j, i, k+1, meshTag))
-                        {
-                            div3[k][j][i] = nScale(flux, centralVec(ucat[k][j][i], ucat[k+1][j][i]));
-                        }
-                        else
-                        {
-                            div3[k][j][i] = nScale(flux, ueqn->divSchemeZet(&divAccs, 2));
-                        }
-                    } 
-
-                    // viscous accumulation (skip when conv-only)
-                    if(formMode != 1)
-                    {
-                        PetscReal nuEff, nut, nu;
-                        if(flags->isAeqnActive)
-                        {
-                            PetscReal alpha_face = 0.5 * (alpha[k][j][i] + alpha[k+1][j][i]);
-                            nu                   = alpha_face * cst->nuWater + (1.0 - alpha_face) * cst->nu;
-                        }
-                        else
-                        {
-                            nu = cst->nu;
-                        }
-
-                        if
-                        (
-                            ueqn->access->flags->isLesActive
-                        )
-                        {
-                            nut = 0.5 * (lnu_t[k][j][i] + lnu_t[k+1][j][i]);
-
-                            // slip boundary condition on U (set nuEff to 0)
-                            if
-                            (
-                                (mesh->boundaryU.kLeft =="slip" && k==0   ) ||
-                                (mesh->boundaryU.kRight=="slip" && k==mz-2)
-                            )
-                            {
-                                nuEff = 0.0;
-                            }
-                            else
-                            {
-                                nuEff = nu + nut;
-                            }
-
-                            if(isIBMFluidKFace(k, j, i, k+1, nvert))
-                            {
-                                if(ueqn->access->ibm->wallShearOn)
-                                {
-                                    if(isIBMFluidCell(k, j, i, nvert))
-                                    {
-                                        visc3[k][j][i] = nSet(viscIBM3[k][j][i]);
-                                    }
-                                    else if(isIBMFluidCell(k+1, j, i, nvert))
-                                    {
-                                        visc3[k][j][i] = nSet(viscIBM3[k+1][j][i]);
-                                    }
-
-                                    nuEff = 0;
-                                }
-                                else
-                                {
-                                    nuEff = nu + nut;
-                                }
-
-                            }
-                        }
-                        else
-                        {
-                            nuEff = nu;
-                        }
-
-                        // note: 1/J is the original term, here terms arrive already with a factor of 1/J^2 so actually we multiply for J (ajc)
-                        visc3[k][j][i].x += (g11 * dudc + g21 * dude + g31 * dudz + r11 * zet0 + r21 * zet1 + r31 * zet2) * ajc * (nuEff*rho_f);
-                        visc3[k][j][i].y += (g11 * dvdc + g21 * dvde + g31 * dvdz + r12 * zet0 + r22 * zet1 + r32 * zet2) * ajc * (nuEff*rho_f);
-                        visc3[k][j][i].z += (g11 * dwdc + g21 * dwde + g31 * dwdz + r13 * zet0 + r23 * zet1 + r33 * zet2) * ajc * (nuEff*rho_f);
-                    } 
-                }
+                if(faces.centralScheme[0])
+                    centralMomentumFaceRow(lxe-xs, &div1[k][j][xs],
+                        &ucat[k][j][xs], &ucat[k][j][xs+1], work.flux);
+                else
+                    scaleMomentumFaceRow(lxe-xs, &div1[k][j][xs], work.velocity, work.flux);
             }
+            if(computeViscosity)
+                addMomentumViscousFaceRow<0>(lxe-xs, &visc1[k][j][xs], work.dc, work.de, work.dz,
+                    &icsi[k][j][xs], &ieta[k][j][xs], &izet[k][j][xs], &iaj[k][j][xs], work.nuRho);
         }
     }
+
+    for (k=lzs; k<lze; k++)
+    {
+        for (j=ys; j<lye; j++)
+        {
+            faces.prepareJFaceRow(k, j, lxs, lxe, visc2[k][j], work);
+            if(computeConvection)
+            {
+                if(faces.centralScheme[1])
+                    centralMomentumFaceRow(lxe-lxs, &div2[k][j][lxs],
+                        &ucat[k][j][lxs], &ucat[k][j+1][lxs], work.flux);
+                else
+                    scaleMomentumFaceRow(lxe-lxs, &div2[k][j][lxs], work.velocity, work.flux);
+            }
+            if(computeViscosity)
+                addMomentumViscousFaceRow<1>(lxe-lxs, &visc2[k][j][lxs], work.dc, work.de, work.dz,
+                    &jcsi[k][j][lxs], &jeta[k][j][lxs], &jzet[k][j][lxs], &jaj[k][j][lxs], work.nuRho);
+        }
+    }
+
+    for (k=zs; k<lze; k++)
+    {
+        for (j=lys; j<lye; j++)
+        {
+            faces.prepareKFaceRow(k, j, lxs, lxe, visc3[k][j], work);
+            if(computeConvection)
+            {
+                if(faces.centralScheme[2])
+                    centralMomentumFaceRow(lxe-lxs, &div3[k][j][lxs],
+                        &ucat[k][j][lxs], &ucat[k+1][j][lxs], work.flux);
+                else
+                    scaleMomentumFaceRow(lxe-lxs, &div3[k][j][lxs], work.velocity, work.flux);
+            }
+            if(computeViscosity)
+                addMomentumViscousFaceRow<2>(lxe-lxs, &visc3[k][j][lxs], work.dc, work.de, work.dz,
+                    &kcsi[k][j][lxs], &keta[k][j][lxs], &kzet[k][j][lxs], &kaj[k][j][lxs], work.nuRho);
+        }
+    }
+
+    error = work.restore(da);
+    CHKERRQ(error);
 
     // restore distributed arrays and scatter local to local
     DMDAVecRestoreArray(fda, ueqn->lDiv1, &div1);
@@ -692,7 +889,7 @@ PetscErrorCode FormU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
     DMLocalToLocalEnd  (fda, ueqn->lVisc3, INSERT_VALUES, ueqn->lVisc3);
 
     // add LES strucural model contribution in contravariant form
-    if(formMode != 1 && ueqn->access->flags->isLesActive && (les->model == BAMD || les->model == BV))
+    if(computeViscosity && ueqn->access->flags->isLesActive && (les->model == BAMD || les->model == BV))
     {
         updateLESStructuralModelContravariantForm(les); 
     }
@@ -724,124 +921,78 @@ PetscErrorCode FormU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
     {
         for (j=lys; j<lye; j++)
         {
-            for (i=lxs; i<lxe; i++)
+            if(computeConvection)
             {
-                // divergence contribution (formMode == 2: visc-only, skip convection)
-                if(formMode != 2)
+                addMomentumFluxDivergenceRow
+                (
+                    lxe-lxs, &fp[k][j][lxs], &div1[k][j][lxs],
+                    &div2[k][j][lxs], &div2[k][j-1][lxs],
+                    &div3[k][j][lxs], &div3[k-1][j][lxs]
+                );
+
+                if(advectionDamping || advectionDampingY)
                 {
-                    fp[k][j][i].x
-                    +=
-                    (
-                        div1[k][j][i].x - div1[k][j][i-1].x +
-                        div2[k][j][i].x - div2[k][j-1][i].x +
-                        div3[k][j][i].x - div3[k-1][j][i].x
-                    );
-
-                    fp[k][j][i].y
-                    +=
-                    (
-                        div1[k][j][i].y - div1[k][j][i-1].y +
-                        div2[k][j][i].y - div2[k][j-1][i].y +
-                        div3[k][j][i].y - div3[k-1][j][i].y
-                    );
-
-                    fp[k][j][i].z
-                    +=
-                    (
-                        div1[k][j][i].z - div1[k][j][i-1].z +
-                        div2[k][j][i].z - div2[k][j-1][i].z +
-                        div3[k][j][i].z - div3[k-1][j][i].z
-                    );
-
-                    // damp convective term in vertical momentum equation for streamwise fringe
-                    if(advectionDamping)
+                    for (i=lxs; i<lxe; i++)
                     {
                         PetscReal height = cent[k][j][i].z - mesh->grndLevel;
-                        nuD              = viscStipaDelta(xS, xE, xDS, xDE, cent[k][j][i].x, height, advDampH);
-                        fp[k][j][i].z    = nuD * fp[k][j][i].z;
+                        if(advectionDamping)
+                        {
+                            nuD = viscStipaDelta(xS, xE, xDS, xDE, cent[k][j][i].x, height, advDampH);
+                            fp[k][j][i].z = nuD * fp[k][j][i].z;
+                        }
+                        if(advectionDampingY)
+                        {
+                            nuDY = viscStipaDelta(yS, yE, yDS, yDE, cent[k][j][i].y, height, advDampYH);
+                            fp[k][j][i].z = nuDY * fp[k][j][i].z;
+                        }
                     }
-
-                    // damp convective term in vertical momentum equation for lateral fringe
-                    if(advectionDampingY)
-                    {
-                        PetscReal height = cent[k][j][i].z - mesh->grndLevel;
-                        nuDY             = viscStipaDelta(yS, yE, yDS, yDE, cent[k][j][i].y, height, advDampYH);
-                        fp[k][j][i].z    = nuDY * fp[k][j][i].z;
-                    }
-                } 
-
-                // viscous contribution (formMode == 1: conv-only, skip viscosity)
-                if(formMode != 1 && !ueqn->inviscid)
-                {
-                    fp[k][j][i].x
-                    +=
-                    (
-                        visc1[k][j][i].x - visc1[k][j][i-1].x +
-                        visc2[k][j][i].x - visc2[k][j-1][i].x +
-                        visc3[k][j][i].x - visc3[k-1][j][i].x
-                    );
-
-                    fp[k][j][i].y
-                    +=
-                    (
-                        visc1[k][j][i].y - visc1[k][j][i-1].y +
-                        visc2[k][j][i].y - visc2[k][j-1][i].y +
-                        visc3[k][j][i].y - visc3[k-1][j][i].y
-                    );
-
-                    fp[k][j][i].z
-                    +=
-                    (
-                        visc1[k][j][i].z - visc1[k][j][i-1].z +
-                        visc2[k][j][i].z - visc2[k][j-1][i].z +
-                        visc3[k][j][i].z - visc3[k-1][j][i].z
-                    );
-                }
-
-                // handle non periodic boundaries
-                if( (i == 1) && !(mesh->i_periodic) && !(mesh->ii_periodic))
-                {
-                    fp[k][j][i-1].x = fp[k][j][i].x;
-                    fp[k][j][i-1].y = fp[k][j][i].y;
-                    fp[k][j][i-1].z = fp[k][j][i].z;
-                }
-
-                if( (j == 1) && !(mesh->j_periodic) && !(mesh->jj_periodic))
-                {
-                    fp[k][j-1][i].x = fp[k][j][i].x;
-                    fp[k][j-1][i].y = fp[k][j][i].y;
-                    fp[k][j-1][i].z = fp[k][j][i].z;
-                }
-
-                if( (k == 1) && !(mesh->k_periodic) && !(mesh->kk_periodic))
-                {
-                    fp[k-1][j][i].x = fp[k][j][i].x;
-                    fp[k-1][j][i].y = fp[k][j][i].y;
-                    fp[k-1][j][i].z = fp[k][j][i].z;
-                }
-
-                if( (i == mx-2) && !(mesh->i_periodic) && !(mesh->ii_periodic))
-                {
-                    fp[k][j][i+1].x = fp[k][j][i].x;
-                    fp[k][j][i+1].y = fp[k][j][i].y;
-                    fp[k][j][i+1].z = fp[k][j][i].z;
-                }
-
-                if( (j == my-2) && !(mesh->j_periodic) && !(mesh->jj_periodic))
-                {
-                    fp[k][j+1][i].x = fp[k][j][i].x;
-                    fp[k][j+1][i].y = fp[k][j][i].y;
-                    fp[k][j+1][i].z = fp[k][j][i].z;
-                }
-
-                if((k == mz-2) && !(mesh->k_periodic) && !(mesh->kk_periodic))
-                {
-                    fp[k+1][j][i].x = fp[k][j][i].x;
-                    fp[k+1][j][i].y = fp[k][j][i].y;
-                    fp[k+1][j][i].z = fp[k][j][i].z;
                 }
             }
+
+            if(computeViscosity && !ueqn->inviscid)
+            {
+                addMomentumFluxDivergenceRow
+                (
+                    lxe-lxs, &fp[k][j][lxs], &visc1[k][j][lxs],
+                    &visc2[k][j][lxs], &visc2[k][j-1][lxs],
+                    &visc3[k][j][lxs], &visc3[k-1][j][lxs]
+                );
+            }
         }
+    }
+
+    if(!mesh->i_periodic && !mesh->ii_periodic)
+    {
+        if(lxs <= 1 && lxe > 1)
+            for (k=lzs; k<lze; k++)
+                for (j=lys; j<lye; j++)
+                    fp[k][j][0] = fp[k][j][1];
+        if(lxs <= mx-2 && lxe > mx-2)
+            for (k=lzs; k<lze; k++)
+                for (j=lys; j<lye; j++)
+                    fp[k][j][mx-1] = fp[k][j][mx-2];
+    }
+    if(!mesh->j_periodic && !mesh->jj_periodic)
+    {
+        if(lys <= 1 && lye > 1)
+            for (k=lzs; k<lze; k++)
+                for (i=lxs; i<lxe; i++)
+                    fp[k][0][i] = fp[k][1][i];
+        if(lys <= my-2 && lye > my-2)
+            for (k=lzs; k<lze; k++)
+                for (i=lxs; i<lxe; i++)
+                    fp[k][my-1][i] = fp[k][my-2][i];
+    }
+    if(!mesh->k_periodic && !mesh->kk_periodic)
+    {
+        if(lzs <= 1 && lze > 1)
+            for (j=lys; j<lye; j++)
+                for (i=lxs; i<lxe; i++)
+                    fp[0][j][i] = fp[1][j][i];
+        if(lzs <= mz-2 && lze > mz-2)
+            for (j=lys; j<lye; j++)
+                for (i=lxs; i<lxe; i++)
+                    fp[mz-1][j][i] = fp[mz-2][j][i];
     }
 
     DMDAVecRestoreArray(fda, ueqn->lFp, &fp);
@@ -861,28 +1012,14 @@ PetscErrorCode FormU(ueqn_ *ueqn, Vec &Rhs, PetscReal scale, PetscInt formMode)
     {
         for (j=lys; j<lye; j++)
         {
-            for (i=lxs; i<lxe; i++)
-            {
-                PetscReal v1, v2;
-
-                v1 = csi[k][j][i  ].x * fp[k][j][i  ].x + csi[k][j][i  ].y * fp[k][j][i  ].y + csi[k][j][i  ].z * fp[k][j][i  ].z;
-                v2 = csi[k][j][i+1].x * fp[k][j][i+1].x + csi[k][j][i+1].y * fp[k][j][i+1].y + csi[k][j][i+1].z * fp[k][j][i+1].z;
-
-                //if(isFluidIFace(k, j, i, i+1, nvert) && isCalculatedIFace(k, j, i, i+1, meshTag))
-                rhs[k][j][i].x += scale * iaj[k][j][i] * (central(v1, v2));  
-
-                v1 = eta[k][j  ][i].x * fp[k][j  ][i].x + eta[k][j  ][i].y * fp[k][j  ][i].y + eta[k][j  ][i].z * fp[k][j  ][i].z;
-                v2 = eta[k][j+1][i].x * fp[k][j+1][i].x + eta[k][j+1][i].y * fp[k][j+1][i].y + eta[k][j+1][i].z * fp[k][j+1][i].z;
-
-                //if(isFluidJFace(k, j, i, j+1, nvert) && isCalculatedJFace(k, j, i, j+1, meshTag))
-                rhs[k][j][i].y += scale * jaj[k][j][i] * (central(v1, v2));
-
-                v1 = zet[k  ][j][i].x * fp[k  ][j][i].x + zet[k  ][j][i].y * fp[k  ][j][i].y + zet[k  ][j][i].z * fp[k  ][j][i].z;
-                v2 = zet[k+1][j][i].x * fp[k+1][j][i].x + zet[k+1][j][i].y * fp[k+1][j][i].y + zet[k+1][j][i].z * fp[k+1][j][i].z;
-
-                //if(isFluidKFace(k, j, i, k+1, nvert) && isCalculatedKFace(k, j, i, k+1, meshTag))
-                rhs[k][j][i].z += scale * kaj[k][j][i] * (central(v1, v2));
-            }
+            interpolateMomentumRhsRow
+            (
+                lxe-lxs, scale, &rhs[k][j][lxs],
+                &fp[k][j][lxs], &fp[k][j+1][lxs], &fp[k+1][j][lxs],
+                &csi[k][j][lxs], &eta[k][j][lxs], &eta[k][j+1][lxs],
+                &zet[k][j][lxs], &zet[k+1][j][lxs],
+                &iaj[k][j][lxs], &jaj[k][j][lxs], &kaj[k][j][lxs]
+            );
         }
     }
 
